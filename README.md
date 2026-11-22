@@ -2,8 +2,8 @@
 
 Kitty Wallpaper Switcher: pick a wallpaper from the terminal with `fzf` and a
 live, high-resolution image preview rendered by `kitten icat`. Works on
-**macOS** and on **Linux (Wayland / Hyprland)**, with optional **pywal**
-integration so your terminal colours follow the wallpaper.
+**macOS** and on **Linux (Wayland / Hyprland)**, with built-in **colour extraction**
+so your terminal colours follow the wallpaper with no external dependencies.
 
 ## Requirements
 
@@ -86,7 +86,9 @@ Supported formats: `.jpg .jpeg .png .webp .heic`. Hidden files and folders are s
 | Setting | Default |
 |---|---|
 | `WALLPAPER_DIR` | `~/Pictures/Wallpapers` |
+| Config file | `~/.config/kwall/config.toml` (optional) |
 | Thumbnail cache | `~/.cache/kwall/thumbs/` |
+| Colour cache | `~/.cache/wal/` |
 | Last wallpaper | `~/.local/state/kwall/current` |
 | Post-hook | `~/.config/kwall/post-hook.sh` |
 
@@ -96,30 +98,24 @@ Supported formats: `.jpg .jpeg .png .webp .heic`. Hidden files and folders are s
 |---|---|
 | `KWALL_BACKEND` | `plist` (macOS 14+ default, updates every Space), `osascript` (macOS 13 and earlier, active Space only), `awww` (Linux default) or `wallpaper` (the macOS `wallpaper` CLI, active Space only) |
 | `KWALL_AWWW_ARGS` | extra flags for `awww img`, e.g. `--resize fit --outputs DP-1` |
-| `KWALL_PYWAL=1` | run pywal after every change |
-| `KWALL_PYWAL_ARGS` | extra flags for `wal`, e.g. `-a 85 --backend colorz` |
+| `KWALL_COLORS=1/0` | enable/disable built-in colour extraction after every change (default on) |
+| `KWALL_COLOR_MODE` | `dark` (default), `light`, or `auto` |
+| `KWALL_ALPHA` | background opacity percentage `0..100` (default `100`) |
+| `KWALL_RELOAD_KITTY=1/0` | push colours to open Kitty windows via `kitten @ set-colors` (default on) |
+| `KWALL_THUMB_SIZE` | thumbnail longest edge in px (default `1000`) |
 | `KWALL_UNICODE_PLACEHOLDER=0` | disable Kitty's Unicode placeholder mode in previews if they misrender |
 
 awww also reads its own variables, so transitions can be set the usual way:
 `AWWW_TRANSITION=fade`, `AWWW_TRANSITION_DURATION=1`, `AWWW_TRANSITION_FPS=60`.
 
-## pywal
+## Colours
 
-Install pywal or its maintained fork pywal16 (both provide the `wal` command),
-for example `pipx install pywal16`, plus ImageMagick (pywal's default colour backend).
-
-Turn it on:
-
-```sh
-export KWALL_PYWAL=1                # zsh/bash: put it in ~/.zshrc or ~/.bashrc
-# Hyprland (so it applies everywhere): env = KWALL_PYWAL,1   in hyprland.conf
-```
-
-After each wallpaper change kwall runs `wal -n -q -i <thumbnail>` (it passes
-the small cached thumbnail, which is much faster than a 4K original). On macOS
-it also adds `-e`, which skips reloading Linux-only desktop pieces. If you
-launch kwall inside Kitty with `allow_remote_control yes`, the colours are also
-pushed into every open Kitty window.
+`kwall` extracts a 16-colour palette from the cached thumbnail in pure Go (no
+external tools required) and writes `colors.sh`, `colors.json`, and
+`colors-kitty.conf` to `~/.cache/wal/` (plus any user templates in
+`~/.config/wal/templates/`). If you launch `kwall` inside Kitty with
+`allow_remote_control yes`, the colours are also pushed into every open Kitty
+window.
 
 For new Kitty windows to start with the wallpaper colours, add this **below**
 your other colour/theme includes in `kitty.conf`:
@@ -128,17 +124,18 @@ your other colour/theme includes in `kitty.conf`:
 include ~/.cache/wal/colors-kitty.conf
 ```
 
-Pywal's Kitty file includes its own `background_opacity`, so keep your own
-opacity afterwards, or pass it to wal: `KWALL_PYWAL_ARGS="-a 85"`.
+The generated Kitty file includes `background_opacity` (controlled by
+`KWALL_ALPHA`, default `100`), so keep your own opacity setting afterwards or
+set `KWALL_ALPHA=85`.
 
-If you used to call `wal` from your post-hook, remove that line when you
-enable `KWALL_PYWAL`, otherwise it runs twice.
+To turn colour extraction off, set `KWALL_COLORS=0` (or `colors.enabled = false`
+in `~/.config/kwall/config.toml`).
 
 ## Post-hook
 
 If an executable `post-hook.sh` exists in the config dir, it runs after each
-change (after pywal, if enabled) with the wallpaper path as `$1` (also in
-`$KWALL_WALLPAPER`) and a small cached JPEG thumbnail as `$2` (also in
+change (after colour extraction, if enabled) with the wallpaper path as `$1`
+(also in `$KWALL_WALLPAPER`) and a small cached JPEG thumbnail as `$2` (also in
 `$KWALL_THUMBNAIL`). Handy for reloading a bar or notifying other tools:
 
 ```sh
@@ -147,12 +144,11 @@ change (after pywal, if enabled) with the wallpaper path as `$1` (also in
 pkill -SIGUSR2 waybar      # Hyprland example: reload waybar with the new colours
 ```
 
-## Hyprland window border colours (pywal)
+## Hyprland window border colours
 
-Needs `KWALL_PYWAL=1` (see above). pywal writes its colours to
-`~/.cache/wal/colors.sh`; the post-hook below reads them and gives them to
-Hyprland. Not tested on every setup, so check the notes at the end if the
-borders don't change.
+`kwall` writes its extracted colours to `~/.cache/wal/colors.sh`; the post-hook
+below reads them and gives them to Hyprland. Not tested on every setup, so check
+the notes at the end if the borders don't change.
 
 **1. Create the hook** (merge it into your existing hook if you have one):
 
@@ -182,7 +178,7 @@ hyprctl eval "hl.config({ general = { col = { active_border = { colors = { \"rgb
 *Lua config (`hyprland.lua`).* Put this above your `general` settings:
 
 ```lua
--- Colours from kwall/pywal; falls back to these if the file doesn't exist yet
+-- Colours from kwall; falls back to these if the file doesn't exist yet
 local ok, wal = pcall(dofile, os.getenv("HOME") .. "/.cache/wal/kwall-hypr.lua")
 local active   = ok and wal.active   or { "rgba(157, 206, 223, 1)", "rgba(35, 95, 168, 1)" }
 local inactive = ok and wal.inactive or "rgba(595959aa)"
@@ -216,7 +212,7 @@ Run `kwall` once before reloading Hyprland so the file exists.
 
 **Notes**
 
-- `color4` / `color5` are two of pywal's 16 colours (`color0`..`color15`); change
+- `color4` / `color5` are two of the 16 extracted colours (`color0`..`color15`); change
   the numbers to taste.
 - If `dofile` is unavailable in Hyprland's Lua environment, the `pcall` falls
   back to the default colours: live changes still work, but reset when
@@ -246,5 +242,5 @@ internal/config/            env vars, XDG paths, image discovery
 internal/fzf/               spawns fzf with --preview="kwall preview {}"
 internal/preview/           kitten icat + thumbnail cache (sips / ImageMagick / ffmpeg)
 internal/wallpaper/         backends (plist, osascript, awww), state file, post-hook
-internal/pywal/             pywal integration
+internal/colors/            Go palette extraction, template rendering, Kitty reload
 ```
