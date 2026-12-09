@@ -24,6 +24,10 @@ const UpEntry = "../"
 // selection. It is passed through fzf's --print-query output.
 const upQuery = "__kwall_up__"
 
+// headerColor is an ANSI base colour (0-15) resolved by the terminal palette,
+// matching the blue icons in picker rows.
+const headerColor = "4"
+
 // shellQuote single-quotes s for safe use inside an `sh -c` command line
 // (fzf runs --preview commands through the shell).
 func shellQuote(s string) string {
@@ -73,6 +77,7 @@ func Args(exe, relDir string) []string {
 		"--accept-nth=2",
 		"--preview=" + shellQuote(exe) + " preview {2}",
 		"--preview-window=right:65%:noborder",
+		"--color=header:" + headerColor,
 
 		// Start in navigation mode: keys do nothing to a query until "/".
 		"--no-input",

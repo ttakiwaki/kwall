@@ -139,12 +139,14 @@ func apply(cfg *config.Config, abs string) error {
 	return nil
 }
 
-// Nerd Font icons shown in picker rows. The raw path follows the tab so icons
-// and folder slashes never become part of the selection or preview path.
+// Nerd Font icons shown in picker rows, coloured with ANSI blue from the
+// terminal palette. The raw path follows the tab so icons, colour codes and
+// folder slashes never become part of the selection or preview path.
 const (
-	imageIcon  = "\uf03e"
-	folderIcon = "\uf07b"
-	upIcon     = "\uf07c"
+	iconColor  = "\x1b[34m"
+	imageIcon  = iconColor + "\uf03e\x1b[0m"
+	folderIcon = iconColor + "\uf07b\x1b[0m"
+	upIcon     = iconColor + "\uf07c\x1b[0m"
 )
 
 // pickerRow builds a display row and its hidden raw value: "icon  name<TAB>value".

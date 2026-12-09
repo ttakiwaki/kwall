@@ -81,7 +81,8 @@ Then run `kwall cache` once, and `kwall` to pick a wallpaper.
 Supported formats: `.jpg .jpeg .png .webp .heic`. Hidden files and folders are skipped.
 The root shows its images first and folders below them; opening a folder (`Enter`
 or `l`) lists its images and subfolders without flattening them into the parent
-view. Use `../` or `h` to go up. Nerd Font icons mark images and folders.
+view. Use `../` or `h` to go up. Nerd Font icons mark images and folders, and
+both the icons and header use ANSI colours from your terminal palette.
 
 Picker keys: `j`/`k` move, `g`/`G` jump to the top/bottom, `Enter`/`l` open,
 `h` go up, `/` start a search (typing alone does not), `q` or `Esc` quit.

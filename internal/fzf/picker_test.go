@@ -26,6 +26,7 @@ func TestArgs(t *testing.T) {
 		"--prompt=Wallpaper > ", "--preview-window=right:65%:noborder",
 		"--preview='/opt/my kwall/kwall' preview {2}",
 		"--delimiter=\t", "--with-nth=1", "--accept-nth=2",
+		"--color=header:4",
 		"--no-input", "--print-query",
 		"j:transform:",
 		`put(j)`,
