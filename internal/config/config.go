@@ -287,22 +287,26 @@ func IsImage(name string) bool {
 	return Extensions[strings.ToLower(filepath.Ext(name))]
 }
 
-// ListImages walks dir and returns the supported images as sorted paths
-// relative to dir. Hidden files and directories are skipped.
-func ListImages(dir string) ([]string, error) {
+// resolveDir validates dir and resolves symlinks (WalkDir and ReadDir do not
+// follow a symlinked root by themselves).
+func resolveDir(dir string) (string, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("wallpaper directory %s does not exist (set $WALLPAPER_DIR to change it)", dir)
+			return "", fmt.Errorf("wallpaper directory %s does not exist (set $WALLPAPER_DIR to change it)", dir)
 		}
-		return nil, err
+		return "", err
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%s is not a directory", dir)
+		return "", fmt.Errorf("%s is not a directory", dir)
 	}
+	return filepath.EvalSymlinks(dir)
+}
 
-	// WalkDir does not follow a symlinked root, so resolve it first.
-	root, err := filepath.EvalSymlinks(dir)
+// ListImages walks dir and returns the supported images as sorted paths
+// relative to dir. Hidden files and directories are skipped.
+func ListImages(dir string) ([]string, error) {
+	root, err := resolveDir(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -338,6 +342,44 @@ func ListImages(dir string) ([]string, error) {
 	}
 	sort.Strings(files)
 	return files, nil
+}
+
+// ListEntries returns the supported images and visible subdirectories directly
+// inside dir, sorted by name. Hidden entries are skipped. Unlike ListImages it
+// does not recurse: the picker browses one directory level at a time so folders
+// can be shown without flattening their contents.
+func ListEntries(dir string) (files, dirs []string, err error) {
+	root, err := resolveDir(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		if e.IsDir() {
+			dirs = append(dirs, name)
+			continue
+		}
+		// Skip symlinked directories; like ListImages, image symlinks are fine.
+		if e.Type()&fs.ModeSymlink != 0 {
+			if fi, err := os.Stat(filepath.Join(root, name)); err != nil || fi.IsDir() {
+				continue
+			}
+		}
+		if IsImage(name) {
+			files = append(files, name)
+		}
+	}
+	sort.Strings(files)
+	sort.Strings(dirs)
+	return files, dirs, nil
 }
 
 // ResolveRel turns a path from fzf (relative to the wallpaper directory)

@@ -224,10 +224,44 @@ func IcatArgs(img, cols, lines string, placeholder bool) []string {
 	return append(args, img)
 }
 
-// Render draws the wallpaper at rel (relative to the wallpaper directory)
-// in the current fzf preview pane.
+// previewTarget resolves a picker row to an absolute path. While browsing
+// subfolders the row is relative to KWALL_PICK_DIR rather than the root.
+func previewTarget(cfg *config.Config, rel string) string {
+	if dir := os.Getenv("KWALL_PICK_DIR"); dir != "" {
+		return filepath.Join(cfg.WallpaperDir, dir, rel)
+	}
+	return cfg.ResolveRel(rel)
+}
+
+// printDirSummary renders a folder preview: what it contains and how to open
+// it, without listing its images in the parent view.
+func printDirSummary(abs string) {
+	name := filepath.Base(abs)
+	files, dirs, err := config.ListEntries(abs)
+	if err != nil {
+		fmt.Printf("%s/\n\n(unreadable folder)\n", name)
+		return
+	}
+	fmt.Printf("%s/\n\n%d images · %d folders\n\nEnter/l open · h or ../ go up\n",
+		name, len(files), len(dirs))
+}
+
+// Render draws the wallpaper at rel (relative to the current picker folder)
+// in the current fzf preview pane. Folders get a text summary instead.
 func Render(cfg *config.Config, rel string) error {
-	abs := cfg.ResolveRel(rel)
+	if rel == "../" {
+		Clear()
+		fmt.Println("..\n\ngo up one folder")
+		return nil
+	}
+
+	abs := previewTarget(cfg, rel)
+	if info, err := os.Stat(abs); err == nil && info.IsDir() {
+		Clear() // remove any image left over from the previous preview
+		printDirSummary(abs)
+		return nil
+	}
+
 	img := abs
 	if thumb, _, err := EnsureThumb(cfg, abs); err == nil {
 		img = thumb

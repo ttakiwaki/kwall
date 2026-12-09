@@ -71,14 +71,20 @@ Then run `kwall cache` once, and `kwall` to pick a wallpaper.
 
 | Command | What it does |
 |---|---|
-| `kwall` | fzf picker with a 65% right-hand image preview; Enter applies the wallpaper |
+| `kwall` | fzf picker with folder browsing and a 65% right-hand image preview; Enter applies the wallpaper |
 | `kwall set <path>` | set a specific image (absolute, relative to cwd, or relative to the wallpaper dir) |
 | `kwall random` | set a random wallpaper (avoids the current one when possible) |
 | `kwall current` | print the current wallpaper path, with an inline preview in Kitty |
 | `kwall cache` | pre-generate thumbnails for every image using 8 workers |
 | `kwall preview <rel-path>` | internal, called by fzf for the preview pane |
 
-Supported formats: `.jpg .jpeg .png .webp .heic`. Hidden files and folders are skipped; subfolders are included.
+Supported formats: `.jpg .jpeg .png .webp .heic`. Hidden files and folders are skipped.
+The root shows its images first and folders below them; opening a folder (`Enter`
+or `l`) lists its images and subfolders without flattening them into the parent
+view. Use `../` or `h` to go up. Nerd Font icons mark images and folders.
+
+Picker keys: `j`/`k` move, `g`/`G` jump to the top/bottom, `Enter`/`l` open,
+`h` go up, `/` start a search (typing alone does not), `q` or `Esc` quit.
 (HEIC on Linux needs an ImageMagick build with libheif.)
 
 ## Configuration
@@ -238,8 +244,8 @@ Run `kwall` once before reloading Hyprland so the file exists.
 
 ```
 main.go                     CLI dispatch
-internal/config/            env vars, XDG paths, image discovery
-internal/fzf/               spawns fzf with --preview="kwall preview {}"
+internal/config/            env vars, XDG paths, image + folder discovery
+internal/fzf/               spawns fzf with folder navigation, vim keys and --preview="kwall preview {}"
 internal/preview/           kitten icat + thumbnail cache (sips / ImageMagick / ffmpeg)
 internal/wallpaper/         backends (plist, osascript, awww), state file, post-hook
 internal/colors/            Go palette extraction, template rendering, Kitty reload

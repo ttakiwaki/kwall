@@ -30,6 +30,20 @@ func TestIcatArgs(t *testing.T) {
 	}
 }
 
+func TestPreviewTarget(t *testing.T) {
+	cfg := &config.Config{WallpaperDir: "/walls"}
+
+	t.Setenv("KWALL_PICK_DIR", "")
+	if got, want := previewTarget(cfg, "sub/a.jpg"), filepath.Join("/walls", "sub/a.jpg"); got != want {
+		t.Errorf("root target = %q, want %q", got, want)
+	}
+
+	t.Setenv("KWALL_PICK_DIR", "sub")
+	if got, want := previewTarget(cfg, "a.jpg"), filepath.Join("/walls", "sub/a.jpg"); got != want {
+		t.Errorf("nested target = %q, want %q", got, want)
+	}
+}
+
 // installFakeSips puts a stub `sips` first in PATH that writes its --out file.
 func installFakeSips(t *testing.T) {
 	t.Helper()

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"kwall/internal/config"
@@ -21,7 +23,7 @@ const cacheWorkers = 8
 const usage = `kwall - switch wallpapers from the Kitty terminal (macOS and Linux)
 
 Usage:
-  kwall                  pick a wallpaper with fzf and a live image preview
+  kwall                  browse wallpapers with fzf and a live image preview
   kwall set <path>       set a specific image as the wallpaper
   kwall random           set a random wallpaper from the wallpaper directory
   kwall current          show the current wallpaper path (and preview in Kitty)
@@ -137,17 +139,71 @@ func apply(cfg *config.Config, abs string) error {
 	return nil
 }
 
+// Nerd Font icons shown in picker rows. The raw path follows the tab so icons
+// and folder slashes never become part of the selection or preview path.
+const (
+	imageIcon  = "\uf03e"
+	folderIcon = "\uf07b"
+	upIcon     = "\uf07c"
+)
+
+// pickerRow builds a display row and its hidden raw value: "icon  name<TAB>value".
+func pickerRow(icon, value string) string {
+	return icon + "  " + value + "\t" + value
+}
+
+// pickerRows builds the fzf rows for one directory: wallpapers first, then
+// folders, with the up entry last so images are always at the top.
+func pickerRows(relDir string, files, dirs []string) []string {
+	rows := make([]string, 0, len(files)+len(dirs)+1)
+	for _, f := range files {
+		rows = append(rows, pickerRow(imageIcon, f))
+	}
+	for _, d := range dirs {
+		rows = append(rows, pickerRow(folderIcon, d+"/"))
+	}
+	if relDir != "" {
+		rows = append(rows, pickerRow(upIcon, fzf.UpEntry))
+	}
+	return rows
+}
+
+// parentRel returns the parent folder of a wallpaper-relative directory.
+func parentRel(relDir string) string {
+	parent := filepath.Dir(relDir)
+	if parent == "." {
+		return ""
+	}
+	return parent
+}
+
 func cmdPick(cfg *config.Config) error {
-	files, err := listImages(cfg)
-	if err != nil {
-		return err
+	relDir := ""
+	for {
+		files, dirs, err := config.ListEntries(filepath.Join(cfg.WallpaperDir, relDir))
+		if err != nil {
+			return err
+		}
+		rows := pickerRows(relDir, files, dirs)
+		if len(rows) == 0 {
+			return fmt.Errorf("no images found in %s", cfg.WallpaperDir)
+		}
+
+		sel, err := fzf.Pick(cfg, relDir, rows)
+		preview.Clear()
+		if err != nil {
+			return err
+		}
+
+		switch {
+		case sel == fzf.UpEntry:
+			relDir = parentRel(relDir)
+		case strings.HasSuffix(sel, "/"):
+			relDir = filepath.Join(relDir, strings.TrimSuffix(sel, "/"))
+		default:
+			return apply(cfg, cfg.ResolveRel(filepath.Join(relDir, sel)))
+		}
 	}
-	sel, err := fzf.Pick(cfg, files)
-	preview.Clear()
-	if err != nil {
-		return err
-	}
-	return apply(cfg, cfg.ResolveRel(sel))
 }
 
 func cmdSet(cfg *config.Config, args []string) error {

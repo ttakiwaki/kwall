@@ -36,6 +36,36 @@ func TestListImages(t *testing.T) {
 	}
 }
 
+func TestListEntries(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, filepath.Join(dir, "b.jpg"))
+	touch(t, filepath.Join(dir, "a.HEIC"))
+	touch(t, filepath.Join(dir, "notes.txt"))
+	touch(t, filepath.Join(dir, ".hidden.jpg"))
+	touch(t, filepath.Join(dir, ".git", "d.jpg"))
+	touch(t, filepath.Join(dir, "sub", "nested.png"))
+	touch(t, filepath.Join(dir, "sub2", ".hidden", "e.jpg"))
+
+	files, dirs, err := ListEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFiles := []string{"a.HEIC", "b.jpg"}
+	if !reflect.DeepEqual(files, wantFiles) {
+		t.Errorf("files = %v, want %v", files, wantFiles)
+	}
+	wantDirs := []string{"sub", "sub2"}
+	if !reflect.DeepEqual(dirs, wantDirs) {
+		t.Errorf("dirs = %v, want %v", dirs, wantDirs)
+	}
+}
+
+func TestListEntriesMissingDir(t *testing.T) {
+	if _, _, err := ListEntries(filepath.Join(t.TempDir(), "nope")); err == nil {
+		t.Fatal("expected error for missing directory")
+	}
+}
+
 func TestListImagesSymlinkRoot(t *testing.T) {
 	real := t.TempDir()
 	touch(t, filepath.Join(real, "a.png"))
