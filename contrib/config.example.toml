@@ -1,0 +1,39 @@
+# kwall config — copy to ~/.config/kwall/config.toml and edit.
+# Environment variables override this file.
+# Per-OS sections ([*.darwin] / [*.linux]) override the base lists when the
+# OS-specific key is present, even when empty.
+
+[wallpaper]
+dir = "~/Pictures/Wallpapers"
+backend = "auto"
+
+[colors]
+enabled = true
+mode = "dark"
+alpha = 100
+
+# Manual template filenames in ~/.config/wal/templates/ (see contrib/templates/).
+[templates]
+enabled = []
+
+[templates.darwin]
+enabled = []
+
+[templates.linux]
+enabled = []
+
+[reload]
+kitty = true
+
+# Hook leaf names in ~/.config/kwall/hooks/<name>.sh, run in listed order.
+hooks = []
+
+[reload.darwin]
+hooks = [] # e.g. ["rex", "jankyborders"] after copying leaves from contrib/hooks/
+
+[reload.linux]
+hooks = []
+
+[cache]
+thumb_size = 1000
+auto_prune = true

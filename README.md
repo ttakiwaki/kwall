@@ -39,7 +39,13 @@ make build-linux      # cross-build Linux binaries into dist/
 ```
 
 A Nix flake package is also provided (`packages.<system>.default` in
-`flake.nix`).
+`flake.nix`). As a flake input:
+
+```nix
+inputs.kwall.url = "github:ttakiwaki/kwall";
+# then e.g. in a Home Manager config:
+# home.packages = [ inputs.kwall.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+```
 
 ## First-time setup
 
@@ -50,21 +56,45 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
 ```
 
-**2. Point kwall at your wallpapers.** The default is `~/Pictures/Wallpapers`.
-Either set `WALLPAPER_DIR` in your shell profile or use `wallpaper.dir` in
-`~/.config/kwall/config.toml` (see [Configuration](#configuration)):
+**2. Create your wallpaper directory and point kwall at it.** The default is
+`~/Pictures/Wallpapers` — create it (or your chosen folder) and put at least
+one supported image in it:
 
 ```zsh
-export WALLPAPER_DIR="$HOME/Downloads/Wallpapers"
+mkdir -p ~/Pictures/Wallpapers   # or your preferred folder
 ```
 
-**3. Check the tools are installed**, then warm the thumbnail cache:
+Then either export `WALLPAPER_DIR` in your shell profile or set
+`wallpaper.dir` in `~/.config/kwall/config.toml` (see
+[Configuration](#configuration); remember env vars override the config file):
+
+```zsh
+echo 'export WALLPAPER_DIR="$HOME/Downloads/Wallpapers"' >> ~/.zshrc
+source ~/.zshrc
+```
+
+**3. Check the tools are installed:**
 
 ```sh
-which fzf kitten                 # macOS
-which awww fzf kitten magick     # Linux
+which fzf kitten                          # macOS
+which awww fzf kitten magick              # Linux (or ffmpeg instead of magick)
+```
+
+**4. Verify with a specific image** (non-interactive smoke test):
+
+```sh
+kwall set ~/Pictures/Wallpapers/<some-image>.jpg
+kwall current        # prints that path
+ls ~/.cache/wal/colors.sh   # palette was rendered
+```
+
+**5. Warm the thumbnail cache** (optional; needs `sips` on macOS or
+ImageMagick/ffmpeg on Linux — without a thumbnailer the picker still works,
+just slower):
+
+```sh
 kwall cache
-kwall
+kwall                # interactive picker
 ```
 
 ## Usage
@@ -96,8 +126,8 @@ configuration, kwall creates the config directory layout for you if missing:
 a commented starter `config.toml`. Existing files are never overwritten, and
 failures here (e.g. a read-only declarative config) only warn — kwall runs on
 defaults without them. Precedence is
-env vars > config file > defaults. `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`,
-`XDG_STATE_HOME`, and `XDG_DATA_HOME` locations are honoured where applicable.
+env vars > config file > defaults. `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and
+`XDG_STATE_HOME` are honoured if set.
 
 | Path | Default |
 |---|---|
@@ -109,7 +139,8 @@ env vars > config file > defaults. `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`,
 | Last wallpaper | `~/.local/state/kwall/current` |
 
 A full example — note the per-OS sections (`darwin` = macOS, `linux`), which
-let one config file carry both machine builds:
+let one config file carry both machine builds. A copyable version of this
+file lives at [`contrib/config.example.toml`](contrib/config.example.toml):
 
 ```toml
 [wallpaper]
@@ -144,6 +175,11 @@ hooks = []
 thumb_size = 1000
 auto_prune = true
 ```
+
+> This populated example assumes you've already copied the listed leaves
+> (`rex`, `jankyborders`) and template files into place. For a no-warning
+> starting point, copy `contrib/config.example.toml` instead (empty lists)
+> and add names as you install each piece.
 
 Per-OS list semantics, for both `templates.enabled` and `reload.hooks`:
 
@@ -202,6 +238,10 @@ you want from `contrib/templates/` in this repo into
 - unlisting stops updates but kwall never deletes cached files — remove the
   stale output from `~/.cache/wal/` yourself if you want it gone.
 
+Exact include/import lines for each app's own config are in
+[`contrib/README.md`](contrib/README.md). Rendering alone changes nothing
+until the app config references the rendered file.
+
 Template files are text with placeholders: `{wallpaper}`, `{wallpaper_json}`,
 `{checksum}`, `{alpha}`, `{alpha_dec}`, `{alpha_hex}`, and for each of
 `background`, `foreground`, `cursor`, `color0`…`color15` the forms
@@ -246,6 +286,23 @@ action was attempted and failed. Don't call `kwall set`/`random` from a leaf
 > `reload.post_hook` mechanism no longer exists (an old key warns and is
 > ignored). Move each command your old script ran into its own leaf under
 > `~/.config/kwall/hooks/` and list those names in `reload.hooks`.
+
+## Troubleshooting
+
+| Symptom | Likely cause & fix |
+|---|---|
+| `no images found` / wallpaper directory does not exist | The directory doesn't exist or is empty, or an env var (`WALLPAPER_DIR`) points elsewhere and overrides `wallpaper.dir` — env wins. Create/populate the dir kwall actually sees (`kwall current` prints the *file* it resolved). |
+| Picker previews blank, garbled, or very slow | Run inside Kitty (previews use `kitten icat`); install a thumbnailer (`sips` is built in on macOS; ImageMagick/`magick` or `ffmpeg` on Linux) and run `kwall cache`; try `KWALL_UNICODE_PLACEHOLDER=0` if previews misrender. |
+| `kwall cache` fails on Linux | No thumbnailer found — install ImageMagick or ffmpeg, or skip caching (picker falls back to full-size previews). |
+| Colours don't change in Kitty | The `include ~/.cache/wal/colors-kitty.conf` line is missing or another theme include comes *after* it; colours are disabled (`KWALL_COLORS=0` / `colors.enabled=false`); or kwall was run outside Kitty with remote control off (new windows still pick colours up via the include once you run `kwall set` once). |
+| App colours stale after unlisting a template | By design kwall never deletes `~/.cache/wal/` files — the app keeps reading the last rendered copy. Delete the cached file (and/or its include line) yourself. |
+| `hook "<name>": not found/readable … (skipped)` | Copy the leaf to `~/.config/kwall/hooks/<name>.sh` (name in config has no `.sh`), or remove the name from the list. |
+| `hook "<name>": … not executable … (skipped)` | `chmod +x ~/.config/kwall/hooks/<name>.sh`. |
+| Hook skipped: palette not ready | Colours are disabled or palette rendering failed earlier in the same run — look for the `kwall: warning: colors: …` line above it. Palette-dependent leaves intentionally do nothing rather than apply stale colours. |
+| `rex` theme file refreshes but Rex palette doesn't change | Remote Control is off or no Rex client is running — enable **Settings > General > Remote Control**, keep Rex open, or import `~/.config/rex/themes/kitty-wal` manually. |
+| `jankyborders` skipped (daemon/command) | The `borders` daemon isn't running or `borders` isn't on `PATH` for the launching environment (shell profiles don't apply to GUI/cron launches). Start the daemon and ensure `which borders` succeeds in the same context you run kwall from. |
+| Config changes seem ignored | Env vars override the file (`WALLPAPER_DIR`, `KWALL_COLORS`, …); OS sections must be spelled `darwin`/`linux` (not `macos`); a GUI/cron launch may see a different `XDG_CONFIG_HOME` than your shell. |
+| Old `post-hook.sh` stopped working | Removed by design: convert each command into a leaf under `~/.config/kwall/hooks/` and list the names (see [Hooks](#hooks)). |
 
 ## Platform notes
 

@@ -8,14 +8,34 @@ by name in `~/.config/kwall/config.toml`.
 
 ```text
 contrib/
-├── hooks/        shell leaves, often copied to ~/.config/kwall/hooks/
-├── templates/    app colour templates, copied to ~/.config/wal/templates/
-└── README.md     this file
+├── config.example.toml   uncommented starter config — copy to ~/.config/kwall/config.toml
+├── hooks/                shell leaves, often copied to ~/.config/kwall/hooks/
+├── templates/            app colour templates, copied to ~/.config/wal/templates/
+└── README.md             this file
 ```
 
 `contrib/` is the canonical source. Copies in your config dirs are snapshots:
 to update one, re-copy from here (that overwrites local edits — keep personal
 changes in your own fork of the file if you need them to survive).
+
+## Config template
+
+`config.example.toml` is a complete, uncommented starter config with safe
+defaults (empty template/hook lists, so copying it as-is produces no
+missing-file warnings). Copy and edit it instead of starting from a blank
+file:
+
+```sh
+cp contrib/config.example.toml ~/.config/kwall/config.toml
+```
+
+This template is the *safe* starting point (empty lists). The main README
+shows a populated example with hooks/templates already listed — only use
+that shape after you've copied the corresponding leaves/templates into
+place, or you'll get missing-file warnings.
+
+Then copy in the hook leaves and/or templates you want (below) and list them
+under `[reload.*] hooks` / `[templates.*] enabled`.
 
 ## Installing a hook leaf
 
@@ -73,6 +93,9 @@ write your own leaf under `~/.config/kwall/hooks/` and list it under
 
 ### rex
 
+0. Prerequisites: the Rex app installed, and `python3` available
+   (`command -v python3`; on a fresh Mac run `xcode-select --install` if
+   it's missing).
 1. Copy `rex.sh` to `~/.config/kwall/hooks/`, `chmod +x` it.
 2. Add `"rex"` to `[reload.darwin] hooks`.
 3. In Rex, enable **Settings > General > Remote Control** and keep Rex running.
@@ -83,6 +106,15 @@ write your own leaf under `~/.config/kwall/hooks/` and list it under
    from Rex's Theme settings.
 
 ### jankyborders
+
+0. Prerequisites: JankyBorders installed so `borders` is on your `PATH`
+   (Homebrew: the `borders` formula from the `FelixKratz/formulae` tap),
+   and its daemon running. To start it now and at login, e.g. from your
+   shell profile:
+
+   ```sh
+   pgrep -x borders >/dev/null || nohup borders >/dev/null 2>&1 &
+   ```
 
 1. Copy `jankyborders.sh` to `~/.config/kwall/hooks/`, `chmod +x` it.
 2. Add `"jankyborders"` to `[reload.darwin] hooks`. Order matters if you
@@ -124,6 +156,60 @@ Placeholders available in these files: `{wallpaper}`, `{wallpaper_json}`,
 `{name.alpha_dec}`, `{name.alpha_hex}`. If a rendered file still contains a
 placeholder after substitution (usually a typo), kwall warns and skips
 writing it.
+
+### Include snippets
+
+Rendering only produces the file under `~/.cache/wal/`; these are the lines
+to add to each app's own config so it actually reads that file (check your
+app version supports include directives):
+
+- **Alacritty** (`alacritty.toml`, top level):
+  ```toml
+  import = ["~/.cache/wal/colors-alacritty.toml"]
+  ```
+  (YAML config: `import:` list with `~/.cache/wal/colors-alacritty.yml` instead.)
+- **foot** (`foot.ini`, top of file):
+  ```ini
+  include=~/.cache/wal/colors-foot-dark.ini
+  ```
+- **Fuzzel** (`fuzzel.ini`, top of file):
+  ```ini
+  include=~/.cache/wal/colors-fuzzel.ini
+  ```
+- **Hyprland** (`hyprland.conf`, before any use of the `$color*` variables;
+  hyprlang configs only — Lua configs need their own conversion):
+  ```conf
+  source = ~/.cache/wal/colors-hyprland.conf
+  ```
+- **Mako** (`~/.config/mako/config`, top of file):
+  ```ini
+  include=~/.cache/wal/colors-mako
+  ```
+- **Polybar** (inside the `[colors]` section of your polybar config):
+  ```ini
+  include-file = ~/.cache/wal/colors-polybar
+  ```
+- **Rofi**: use the rendered file as the theme, e.g.
+  ```sh
+  rofi -theme ~/.cache/wal/colors-rofi-dark.rasi <your rofi args>
+  ```
+  or `@import "~/.cache/wal/colors-rofi-dark.rasi"` at the top of your own
+  theme file (replace `~` with your absolute home path if your rofi build
+  doesn't expand it).
+- **Sway** (`~/.config/sway/config`, near the top so the variables are set
+  before use):
+  ```conf
+  include ~/.cache/wal/colors-sway
+  ```
+- **Waybar** (first line of `style.css`; CSS `@import` does not expand `~`,
+  so use your absolute home path):
+  ```css
+  @import "/home/you/.cache/wal/colors-waybar.css";
+  ```
+- **Dunst** (in `dunstrc`):
+  ```ini
+  include = ~/.cache/wal/dunstrc
+  ```
 
 ## Adding a new integration (checklist)
 
