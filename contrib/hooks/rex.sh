@@ -110,7 +110,7 @@ if [ -z "$REX_CLI" ]; then
   exit 0
 fi
 
-CLIENT="$("$REX_CLI" --autostart=false client ls --json 2>/dev/null | python3 -c '
+CLIENTS="$("$REX_CLI" --autostart=false client ls --json 2>/dev/null | python3 -c '
 import json, sys
 try:
     clients = json.load(sys.stdin)["clients"]
@@ -119,16 +119,29 @@ except Exception:
 for c in clients:
     if c.get("info", {}).get("kind") == "app":
         print(c["client_id"])
-        break
 ' 2>/dev/null)" || true
 
-if [ -z "$CLIENT" ]; then
+if [ -z "$CLIENTS" ]; then
   warn_refreshed "no running Rex client found (is Remote Control on?)"
   exit 0
 fi
 
-# This fails harmlessly when Remote Control is off.
-if ! "$REX_CLI" --autostart=false -C "$CLIENT" do client.theme.import path="$THEME_FILE" >/dev/null 2>&1; then
-  warn_refreshed "theme import failed (is Remote Control on?)"
+# Try each app client (there can be stale/duplicate registrations), with one
+# retry pass: a freshly started Rex may reject the import transiently.
+applied=0
+import_error=""
+for attempt in 1 2; do
+  for CLIENT in $CLIENTS; do
+    if import_error=$("$REX_CLI" --autostart=false -C "$CLIENT" do client.theme.import path="$THEME_FILE" 2>&1 >/dev/null); then
+      applied=1
+      break
+    fi
+    sleep 1
+  done
+  [ "$applied" -eq 1 ] && break
+done
+
+if [ "$applied" -ne 1 ]; then
+  warn_refreshed "theme import failed${import_error:+: $import_error}"
   exit 0
 fi
