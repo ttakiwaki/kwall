@@ -3,7 +3,6 @@ package colors
 import (
 	"embed"
 	"fmt"
-	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,7 +13,11 @@ import (
 	"kwall/internal/config"
 )
 
-//go:embed templates/*
+// Only the core outputs are embedded. Optional app templates live as
+// copyable source files in contrib/templates/ and are rendered from the
+// user's ~/.config/wal/templates/ directory when listed in config.
+//
+//go:embed templates/colors.sh templates/colors.json templates/colors-kitty.conf
 var embeddedTemplates embed.FS
 
 var tmpSeq atomic.Uint64
@@ -25,18 +28,24 @@ var coreTemplates = []string{
 	"colors-kitty.conf",
 }
 
-var namedTemplates = map[string][]string{
-	"kitty":     {"colors-kitty.conf"},
-	"waybar":    {"colors-waybar.css"},
-	"rofi":      {"colors-rofi-dark.rasi", "colors-rofi-light.rasi"},
-	"hyprland":  {"colors-hyprland.conf"},
-	"sway":      {"colors-sway"},
-	"polybar":   {"colors-polybar"},
-	"dunst":     {"dunstrc"},
-	"mako":      {"colors-mako"},
-	"alacritty": {"colors-alacritty.toml", "colors-alacritty.yml"},
-	"foot":      {"colors-foot-dark.ini", "colors-foot-light.ini"},
-	"fuzzel":    {"colors-fuzzel.ini"},
+// reservedTemplateNames are core output filenames a manual template must
+// never overwrite.
+var reservedTemplateNames = map[string]bool{
+	"colors.sh":         true,
+	"colors.json":       true,
+	"colors-kitty.conf": true,
+	"sequences":         true,
+}
+
+// hasLeftoverPlaceholder reports whether rendered output still contains a
+// known kwall placeholder (e.g. from a typo like {color1.strp}).
+func hasLeftoverPlaceholder(out string) bool {
+	for _, prefix := range []string{"{color", "{background", "{foreground", "{cursor", "{wallpaper", "{checksum", "{alpha"} {
+		if strings.Contains(out, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // NewReplacer builds a strings.Replacer for all pywal-style placeholders.
@@ -116,20 +125,21 @@ func buildSequences(p *Palette) []byte {
 	return []byte(b.String())
 }
 
-// RenderAll writes core files, enabled embedded templates, and any custom
-// user templates from ~/.config/wal/templates/ into cfg.WalCacheDir (~/.cache/wal/).
+// RenderAll writes the core files and sequences, then renders each manual
+// template listed in cfg.Templates.Enabled from
+// ~/.config/wal/templates/<filename> into cfg.WalCacheDir (~/.cache/wal/).
+// Manual templates that are missing, invalid, reserved, or left with
+// unreplaced placeholders are warned about and skipped; core failures are
+// returned as errors. Rendered cache files are never pruned: unlisting a
+// template stops it updating and leaves the last render in place.
 func RenderAll(cfg *config.Config, p *Palette) error {
 	if err := os.MkdirAll(cfg.WalCacheDir, 0o755); err != nil {
 		return fmt.Errorf("create wal cache dir: %w", err)
 	}
 
 	repl := NewReplacer(p)
-	rendered := make(map[string]bool)
 
-	renderEmbedded := func(name string) error {
-		if rendered[name] {
-			return nil
-		}
+	for _, name := range coreTemplates {
 		raw, err := embeddedTemplates.ReadFile("templates/" + name)
 		if err != nil {
 			return fmt.Errorf("read embedded template %s: %w", name, err)
@@ -146,59 +156,56 @@ func RenderAll(cfg *config.Config, p *Palette) error {
 		if err := writeAtomic(filepath.Join(cfg.WalCacheDir, name), []byte(out)); err != nil {
 			return err
 		}
-		rendered[name] = true
-		return nil
-	}
-
-	for _, name := range coreTemplates {
-		if err := renderEmbedded(name); err != nil {
-			return err
-		}
 	}
 	if err := writeAtomic(filepath.Join(cfg.WalCacheDir, "sequences"), buildSequences(p)); err != nil {
 		return err
 	}
 
-	for _, key := range cfg.Templates.Enabled {
-		files, ok := namedTemplates[strings.ToLower(strings.TrimSpace(key))]
-		if !ok {
+	userDir := filepath.Join(cfg.WalConfigDir, "templates")
+	rendered := make(map[string]bool)
+	for _, entry := range cfg.Templates.Enabled {
+		name := strings.TrimSpace(entry)
+		if name == "" || rendered[name] {
 			continue
 		}
-		for _, f := range files {
-			if err := renderEmbedded(f); err != nil {
-				return err
-			}
+		rendered[name] = true
+		if !validTemplateName(name) {
+			fmt.Fprintf(os.Stderr, "kwall: warning: template %q: invalid template filename (skipped)\n", entry)
+			continue
 		}
-	}
-
-	userDir := filepath.Join(cfg.WalConfigDir, "templates")
-	entries, err := os.ReadDir(userDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("read user templates %s: %w", userDir, err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") || entry.IsDir() {
+		if reservedTemplateNames[name] {
+			fmt.Fprintf(os.Stderr, "kwall: warning: template %q: reserved core output name (skipped)\n", name)
 			continue
 		}
 		srcPath := filepath.Join(userDir, name)
-		fi, err := os.Stat(srcPath)
-		if err != nil || fi.Mode().IsDir() || fi.Mode()&fs.ModeType != 0 {
-			continue
-		}
 		raw, err := os.ReadFile(srcPath)
 		if err != nil {
-			return fmt.Errorf("read user template %s: %w", srcPath, err)
+			fmt.Fprintf(os.Stderr, "kwall: warning: template %q listed but not found/readable at %s (skipped): %v\n", name, srcPath, err)
+			continue
 		}
 		out := repl.Replace(string(raw))
+		if hasLeftoverPlaceholder(out) {
+			fmt.Fprintf(os.Stderr, "kwall: warning: template %q: unreplaced placeholder after rendering (skipped)\n", name)
+			continue
+		}
 		if err := writeAtomic(filepath.Join(cfg.WalCacheDir, name), []byte(out)); err != nil {
-			return err
+			fmt.Fprintf(os.Stderr, "kwall: warning: template %q: could not write rendered output (skipped): %v\n", name, err)
+			continue
 		}
 	}
 	return nil
+}
+
+// validTemplateName reports whether name is a plain filename (no directory
+// separators or traversal) suitable for a manual template entry.
+func validTemplateName(name string) bool {
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
+		return false
+	}
+	if strings.Contains(name, "/") || strings.Contains(name, `\`) {
+		return false
+	}
+	return filepath.Base(name) == name
 }
 
 func writeAtomic(dest string, data []byte) error {

@@ -99,6 +99,14 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(userTplDir, "custom.conf"), []byte(customTpl), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// Present but unlisted: must not render.
+	if err := os.WriteFile(filepath.Join(userTplDir, "unlisted.conf"), []byte("x={color1}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Listed but with an unreplaced placeholder: must be skipped.
+	if err := os.WriteFile(filepath.Join(userTplDir, "bad.conf"), []byte("x={color1.strp}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg := &config.Config{
 		WalConfigDir: walCfg,
@@ -111,7 +119,7 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 			Alpha:      85,
 		},
 		Templates: config.TemplatesConfig{
-			Enabled: []string{"kitty", "waybar", "rofi", "hyprland", "sway", "polybar", "dunst", "mako", "alacritty", "foot", "fuzzel"},
+			Enabled: []string{"custom.conf", "missing.conf", "bad.conf", "colors.sh", "../evil.conf", "custom.conf"},
 		},
 	}
 
@@ -133,19 +141,6 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 		"colors.json",
 		"colors-kitty.conf",
 		"sequences",
-		"colors-waybar.css",
-		"colors-rofi-dark.rasi",
-		"colors-rofi-light.rasi",
-		"colors-hyprland.conf",
-		"colors-sway",
-		"colors-polybar",
-		"dunstrc",
-		"colors-mako",
-		"colors-alacritty.toml",
-		"colors-alacritty.yml",
-		"colors-foot-dark.ini",
-		"colors-foot-light.ini",
-		"colors-fuzzel.ini",
 		"custom.conf",
 	}
 	for _, name := range expectedFiles {
@@ -156,6 +151,14 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 		if name != "sequences" && strings.Contains(string(data), "{color") {
 			t.Errorf("unreplaced placeholder in %s", name)
 		}
+	}
+	for _, name := range []string{"unlisted.conf", "bad.conf", "missing.conf", "evil.conf"} {
+		if _, err := os.Stat(filepath.Join(walCache, name)); !os.IsNotExist(err) {
+			t.Errorf("%s should not have been rendered (err=%v)", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(walCache, "..", "evil.conf")); !os.IsNotExist(err) {
+		t.Errorf("traversal template escape should not have been written (err=%v)", err)
 	}
 
 	// Verify colors.json is valid JSON even with quotes in wallpaper path.
@@ -179,5 +182,65 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 	s := string(customOut)
 	if !strings.Contains(s, "hex=#") || !strings.Contains(s, "rgba=") || !strings.Contains(s, ",0.85") || !strings.Contains(s, "/d9") {
 		t.Errorf("unexpected custom template output:\n%s", s)
+	}
+}
+
+func TestContribTemplatesRender(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "wall.png")
+	writeTestPNG(t, imgPath, false)
+
+	srcDir := filepath.Join("..", "..", "contrib", "templates")
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("no contrib templates found")
+	}
+
+	walCfg := filepath.Join(dir, "config", "wal")
+	walCache := filepath.Join(dir, "cache", "wal")
+	userTplDir := filepath.Join(walCfg, "templates")
+	if err := os.MkdirAll(userTplDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(srcDir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(userTplDir, e.Name()), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, e.Name())
+	}
+
+	cfg := &config.Config{
+		WalConfigDir: walCfg,
+		WalCacheDir:  walCache,
+		Colors:       config.ColorsConfig{Enabled: true, Mode: "dark", Saturation: 1.0, Contrast: 1.0, Alpha: 100},
+		Templates:    config.TemplatesConfig{Enabled: names},
+	}
+	p, err := Extract(imgPath, imgPath, Options{Mode: "dark", Saturation: 1.0, Contrast: 1.0, Alpha: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RenderAll(cfg, p); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(walCache, name))
+		if err != nil {
+			t.Errorf("contrib template %s did not render: %v", name, err)
+			continue
+		}
+		if hasLeftoverPlaceholder(string(data)) {
+			t.Errorf("contrib template %s has unreplaced placeholders", name)
+		}
 	}
 }

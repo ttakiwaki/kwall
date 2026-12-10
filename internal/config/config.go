@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,15 +33,16 @@ type ColorsConfig struct {
 	Alpha      int     // opacity 0..100 (default 100)
 }
 
-// TemplatesConfig controls extra embedded templates rendered to ~/.cache/wal.
+// TemplatesConfig lists manual template filenames (in ~/.config/wal/templates/)
+// to render into ~/.cache/wal/. Core outputs are always rendered.
 type TemplatesConfig struct {
 	Enabled []string
 }
 
-// ReloadConfig controls terminal reload and post-hook execution.
+// ReloadConfig controls terminal reload and hook-leaf execution.
 type ReloadConfig struct {
-	Kitty    bool
-	PostHook string
+	Kitty bool
+	Hooks []string // hook names; leaves live in ~/.config/kwall/hooks/<name>.sh
 }
 
 // CacheConfig controls thumbnail generation and pruning.
@@ -53,7 +55,7 @@ type CacheConfig struct {
 type Config struct {
 	WallpaperDir string // where wallpapers live ($WALLPAPER_DIR)
 	Backend      string // "auto" | "macos" | "plist" | "osascript" | "wallpaper" | "awww" | "swww"
-	ConfigDir    string // ~/.config/kwall (config.toml and post-hook live here)
+	ConfigDir    string // ~/.config/kwall (config.toml and hooks/ live here)
 	WalConfigDir string // ~/.config/wal (user templates live here)
 	CacheDir     string // ~/.cache/kwall
 	WalCacheDir  string // ~/.cache/wal (rendered color files live here)
@@ -100,9 +102,7 @@ func Load() (*Config, error) {
 			Contrast:   1.0,
 			Alpha:      100,
 		},
-		Templates: TemplatesConfig{
-			Enabled: []string{"kitty"},
-		},
+		Templates: TemplatesConfig{},
 		Reload: ReloadConfig{
 			Kitty: true,
 		},
@@ -112,6 +112,7 @@ func Load() (*Config, error) {
 		},
 	}
 
+	cfg.scaffold()
 	if err := cfg.loadTOML(cfg.ConfigFile); err != nil {
 		return nil, err
 	}
@@ -121,10 +122,70 @@ func Load() (*Config, error) {
 	if abs, err := filepath.Abs(cfg.WallpaperDir); err == nil {
 		cfg.WallpaperDir = abs
 	}
-	if cfg.Reload.PostHook != "" {
-		cfg.Reload.PostHook = expandHome(cfg.Reload.PostHook, home)
-	}
 	return cfg, nil
+}
+
+// defaultConfigTOML is the starter config written on first run when no
+// config file exists yet. It is intentionally all comments: defaults apply
+// until the user uncomments or adds settings.
+const defaultConfigTOML = `# kwall configuration
+# All settings are optional; environment variables override this file.
+# Per-OS sections are named after the GOOS value: darwin (macOS) or linux.
+# An OS list, when present (even empty), overrides the base list on that OS.
+
+# [wallpaper]
+# dir = "~/Pictures/Wallpapers"
+# backend = "auto"
+
+# [colors]
+# enabled = true
+# mode = "dark"
+# alpha = 100
+
+# Manual template filenames, copied from contrib/templates/ into
+# ~/.config/wal/templates/ and listed here to render:
+# [templates]
+# enabled = []
+# [templates.darwin]
+# enabled = []
+# [templates.linux]
+# enabled = ["colors-waybar.css"]
+
+# Hook leaf names (files in ~/.config/kwall/hooks/<name>.sh), run in order
+# after each wallpaper change:
+# [reload]
+# kitty = true
+# hooks = []
+# [reload.darwin]
+# hooks = ["rex", "jankyborders"]
+# [reload.linux]
+# hooks = []
+
+# [cache]
+# thumb_size = 1000
+# auto_prune = true
+`
+
+// scaffold creates the config directory layout on first run: the kwall
+// config dir, its hooks/ subdir, and the wal templates dir, plus a starter
+// config.toml when none exists. Existing files are never overwritten, and
+// failures (e.g. a read-only declarative config) warn but are not fatal:
+// kwall runs fine on built-in defaults without any of these files.
+func (c *Config) scaffold() {
+	for _, dir := range []string{c.ConfigDir, filepath.Join(c.ConfigDir, "hooks"), filepath.Join(c.WalConfigDir, "templates")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "kwall: warning: could not create %s: %v\n", dir, err)
+		}
+	}
+	if _, err := os.Stat(c.ConfigFile); err == nil {
+		return // exists (possibly a symlink): leave it untouched
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "kwall: warning: could not stat %s: %v\n", c.ConfigFile, err)
+		return
+	}
+	if err := os.WriteFile(c.ConfigFile, []byte(defaultConfigTOML), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "kwall: warning: could not create %s: %v\n", c.ConfigFile, err)
+	}
 }
 
 func (c *Config) loadTOML(path string) error {
@@ -177,10 +238,8 @@ func (c *Config) loadTOML(path string) error {
 		c.Colors.Alpha = clampInt(v, 0, 100)
 	}
 
-	if v, ok, err := data.getStringSlice("templates.enabled"); err != nil {
-		return err
-	} else if ok {
-		c.Templates.Enabled = v
+	for _, section := range unknownOSSections(data) {
+		fmt.Fprintf(os.Stderr, "kwall: warning: config: ignoring unknown OS section %q (use darwin or linux)\n", section)
 	}
 
 	if v, ok, err := data.getBool("reload.kitty"); err != nil {
@@ -188,11 +247,26 @@ func (c *Config) loadTOML(path string) error {
 	} else if ok {
 		c.Reload.Kitty = v
 	}
+
+	// Per-OS lists override the base list when present (even when empty);
+	// the base list is the fallback for an OS with no section of its own.
+	templates, err := resolveList(data, "templates.enabled", "templates."+runtime.GOOS+".enabled")
+	if err != nil {
+		return err
+	}
+	c.Templates.Enabled = templates
+
 	if v, ok, err := data.getString("reload.post_hook"); err != nil {
 		return err
-	} else if ok {
-		c.Reload.PostHook = strings.TrimSpace(v)
+	} else if ok && strings.TrimSpace(v) != "" {
+		fmt.Fprintln(os.Stderr, "kwall: warning: config: reload.post_hook is no longer supported (use reload.hooks with leaves in ~/.config/kwall/hooks/); ignoring it")
 	}
+
+	hooks, err := resolveList(data, "reload.hooks", "reload."+runtime.GOOS+".hooks")
+	if err != nil {
+		return err
+	}
+	c.Reload.Hooks = hooks
 
 	if v, ok, err := data.getInt("cache.thumb_size"); err != nil {
 		return err
@@ -205,6 +279,63 @@ func (c *Config) loadTOML(path string) error {
 		c.Cache.AutoPrune = v
 	}
 	return nil
+}
+
+// resolveList returns the string list at osKey when that key is present
+// (even if empty), otherwise the list at baseKey. Entries are trimmed,
+// empties dropped, and duplicates removed keeping first occurrence.
+func resolveList(data tomlData, baseKey, osKey string) ([]string, error) {
+	if v, ok, err := data.getStringSlice(osKey); err != nil {
+		return nil, err
+	} else if ok {
+		return dedupeStrings(v), nil
+	}
+	v, ok, err := data.getStringSlice(baseKey)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
+	}
+	return dedupeStrings(v), nil
+}
+
+func dedupeStrings(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// unknownOSSections returns sorted "templates.<os>"/"reload.<os>" section
+// names whose <os> is neither darwin nor linux, so typos like
+// [reload.macos] warn instead of being silently dormant.
+func unknownOSSections(data tomlData) []string {
+	seen := make(map[string]bool)
+	var out []string
+	for key := range data {
+		parts := strings.Split(key, ".")
+		if len(parts) < 3 || (parts[0] != "templates" && parts[0] != "reload") {
+			continue
+		}
+		if parts[1] == "darwin" || parts[1] == "linux" {
+			continue
+		}
+		section := parts[0] + "." + parts[1]
+		if !seen[section] {
+			seen[section] = true
+			out = append(out, section)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (c *Config) applyEnvOverrides() {
@@ -229,9 +360,6 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if b, ok := envBool("KWALL_RELOAD_KITTY"); ok {
 		c.Reload.Kitty = b
-	}
-	if v := strings.TrimSpace(os.Getenv("KWALL_POST_HOOK")); v != "" {
-		c.Reload.PostHook = v
 	}
 	if v := strings.TrimSpace(os.Getenv("KWALL_THUMB_SIZE")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {

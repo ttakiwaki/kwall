@@ -171,11 +171,11 @@ contrast = 1.15
 alpha = 85
 
 [templates]
-enabled = ["kitty", "waybar", "hyprland"]
+enabled = ["colors-waybar.css", "colors-waybar.css"]
 
 [reload]
 kitty = false
-post_hook = "~/my-hook.sh"
+hooks = ["rex", "jankyborders", "rex"]
 
 [cache]
 thumb_size = 256
@@ -198,10 +198,10 @@ auto_prune = false
 	if cfg.Colors.Enabled != false || cfg.Colors.Mode != "light" || cfg.Colors.Saturation != 1.25 || cfg.Colors.Contrast != 1.15 || cfg.Colors.Alpha != 85 {
 		t.Errorf("Colors = %+v", cfg.Colors)
 	}
-	if want := []string{"kitty", "waybar", "hyprland"}; !reflect.DeepEqual(cfg.Templates.Enabled, want) {
+	if want := []string{"colors-waybar.css"}; !reflect.DeepEqual(cfg.Templates.Enabled, want) {
 		t.Errorf("Templates.Enabled = %v, want %v", cfg.Templates.Enabled, want)
 	}
-	if cfg.Reload.Kitty != false || cfg.Reload.PostHook != filepath.Join(home, "my-hook.sh") {
+	if cfg.Reload.Kitty != false || !reflect.DeepEqual(cfg.Reload.Hooks, []string{"rex", "jankyborders"}) {
 		t.Errorf("Reload = %+v", cfg.Reload)
 	}
 	if cfg.Cache.ThumbSize != 256 || cfg.Cache.AutoPrune != false {
@@ -229,5 +229,130 @@ auto_prune = false
 	}
 	if cfg2.Cache.ThumbSize != 512 {
 		t.Errorf("env override ThumbSize = %d", cfg2.Cache.ThumbSize)
+	}
+}
+
+func TestResolveListPerOS(t *testing.T) {
+	data, err := parseTOML(`
+[templates]
+enabled = ["colors-waybar.css"]
+
+[templates.darwin]
+enabled = ["colors-alacritty.toml", "colors-alacritty.toml"]
+
+[templates.linux]
+enabled = []
+
+[reload]
+hooks = ["shared"]
+
+[reload.darwin]
+hooks = ["rex"]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		baseKey, osKey string
+		goos           string
+		want           []string
+	}{
+		{"templates.enabled", "templates.darwin.enabled", "darwin", []string{"colors-alacritty.toml"}},
+		{"templates.enabled", "templates.linux.enabled", "linux", []string{}},
+		{"reload.hooks", "reload.darwin.hooks", "darwin", []string{"rex"}},
+		{"reload.hooks", "reload.linux.hooks", "linux", []string{"shared"}},
+		{"reload.hooks", "reload.plan9.hooks", "plan9", []string{"shared"}},
+	}
+	for _, c := range cases {
+		got, err := resolveList(data, c.baseKey, c.osKey)
+		if err != nil {
+			t.Fatalf("%s (%s): %v", c.osKey, c.goos, err)
+		}
+		want := c.want
+		if len(want) == 0 {
+			want = []string{}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s for %s = %v, want %v", c.osKey, c.goos, got, want)
+		}
+	}
+
+	// Absent everywhere resolves to nil.
+	got, err := resolveList(data, "reload.hooks", "reload.freebsd.hooks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = got // freebsd has no section; falls back to base (covered above)
+}
+
+func TestUnknownOSSections(t *testing.T) {
+	data, err := parseTOML(`
+[reload.macos]
+hooks = ["rex"]
+
+[templates.plan9]
+enabled = []
+
+[reload.darwin]
+hooks = ["rex"]
+
+[templates]
+enabled = []
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"reload.macos", "templates.plan9"}
+	if got := unknownOSSections(data); !reflect.DeepEqual(got, want) {
+		t.Errorf("unknownOSSections = %v, want %v", got, want)
+	}
+}
+
+func TestLoadScaffoldsConfigAndDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("WALLPAPER_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, dir := range []string{cfg.ConfigDir, filepath.Join(cfg.ConfigDir, "hooks"), filepath.Join(cfg.WalConfigDir, "templates")} {
+		fi, err := os.Stat(dir)
+		if err != nil || !fi.IsDir() {
+			t.Errorf("expected directory %s (err=%v)", dir, err)
+		}
+	}
+	raw, err := os.ReadFile(cfg.ConfigFile)
+	if err != nil {
+		t.Fatalf("starter config not created: %v", err)
+	}
+	if len(raw) == 0 {
+		t.Error("starter config is empty")
+	}
+
+	// Second load must not overwrite a user-edited config.
+	custom := []byte("[colors]\nalpha = 42\n")
+	if err := os.WriteFile(cfg.ConfigFile, custom, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg2, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw2, err := os.ReadFile(cfg2.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw2) != string(custom) {
+		t.Errorf("existing config was overwritten: %q", raw2)
+	}
+	if cfg2.Colors.Alpha != 42 {
+		t.Errorf("custom config alpha = %d, want 42", cfg2.Colors.Alpha)
 	}
 }

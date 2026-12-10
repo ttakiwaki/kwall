@@ -44,8 +44,15 @@ Environment:
   KWALL_THUMB_SIZE       thumbnail longest edge in px (default 1000)
   KWALL_UNICODE_PLACEHOLDER=0   disable kitty's unicode placeholder mode in previews
 
-Post-hook: an executable ~/.config/kwall/post-hook.sh is run after each change
-with the wallpaper path as $1 and a small cached JPEG thumbnail as $2.
+Hooks: each name listed under [reload] hooks (or [reload.darwin] /
+[reload.linux] on that OS) in ~/.config/kwall/config.toml runs the leaf
+~/.config/kwall/hooks/<name>.sh after each change, with the wallpaper
+path as $1 and a small cached JPEG thumbnail as $2. Leaves also receive
+$KWALL_WALLPAPER, $KWALL_THUMBNAIL, $KWALL_OS, $KWALL_HOOK,
+$KWALL_WAL_DIR and $KWALL_PALETTE_READY (1 only when this run rendered
+the core palette). Manual templates: filenames listed under
+[templates] enabled (or [templates.darwin] / [templates.linux]) are
+rendered from ~/.config/wal/templates/ into ~/.cache/wal/.
 `
 
 func main() {
@@ -112,7 +119,7 @@ func apply(cfg *config.Config, abs string) error {
 	// Overlap thumbnail generation (needed for fast color extraction and hooks)
 	// with setting the wallpaper so cold-cache runs don't pay both sequentially.
 	var thumbCh chan string
-	if cfg.Colors.Enabled || wallpaper.HasHook(cfg) {
+	if cfg.Colors.Enabled || wallpaper.HasHooks(cfg) {
 		thumbCh = make(chan string, 1)
 		go func() {
 			t, _, err := preview.EnsureThumb(cfg, abs)
