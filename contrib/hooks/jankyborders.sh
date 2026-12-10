@@ -32,7 +32,11 @@ if ! pgrep -x borders >/dev/null 2>&1; then
   exit 0
 fi
 
+# Source with nounset temporarily off: generated colors.sh may reference
+# optional environment variables (e.g. $FZF_DEFAULT_OPTS) a caller may not set.
+set +u
 . "$colors_file"
+set -u
 
 a=${color4#\#}
 b=${color5#\#}

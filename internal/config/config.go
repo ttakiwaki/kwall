@@ -128,40 +128,32 @@ func Load() (*Config, error) {
 // defaultConfigTOML is the starter config written on first run when no
 // config file exists yet. It is intentionally all comments: defaults apply
 // until the user uncomments or adds settings.
-const defaultConfigTOML = `# kwall configuration
-# All settings are optional; environment variables override this file.
-# Per-OS sections are named after the GOOS value: darwin (macOS) or linux.
-# An OS list, when present (even empty), overrides the base list on that OS.
+const defaultConfigTOML = `# kwall config — env vars override this file; [*.darwin]/[*.linux] override base lists.
 
-# [wallpaper]
-# dir = "~/Pictures/Wallpapers"
-# backend = "auto"
+[wallpaper]
+# dir     = "~/Pictures/Wallpapers"
+# backend = "auto"          # auto | plist | osascript | wallpaper | awww
 
-# [colors]
+[colors]
 # enabled = true
-# mode = "dark"
-# alpha = 100
+# mode    = "dark"          # dark | light | auto
+# alpha   = 100
 
-# Manual template filenames, copied from contrib/templates/ into
-# ~/.config/wal/templates/ and listed here to render:
-# [templates]
-# enabled = []
-# [templates.darwin]
+[templates]                 # manual filenames from ~/.config/wal/templates/
 # enabled = []
 # [templates.linux]
 # enabled = ["colors-waybar.css"]
 
-# Hook leaf names (files in ~/.config/kwall/hooks/<name>.sh), run in order
-# after each wallpaper change:
-# [reload]
-# kitty = true
-# hooks = []
-# [reload.darwin]
+[reload]                    # kitty = built-in live reload (default true)
+# hooks = []                # leaf names in ~/.config/kwall/hooks/, in run order
+
+[reload.darwin]
 # hooks = ["rex", "jankyborders"]
+
 # [reload.linux]
 # hooks = []
 
-# [cache]
+[cache]
 # thumb_size = 1000
 # auto_prune = true
 `
