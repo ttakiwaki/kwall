@@ -142,7 +142,7 @@ env vars > config file > defaults. `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and
 
 A full example — note the per-OS sections (`darwin` = macOS, `linux`), which
 let one config file carry both machine builds. A copyable version of this
-file lives at [`contrib/config.example.toml`](contrib/config.example.toml):
+file lives at [`assets/config.example.toml`](assets/config.example.toml):
 
 ```toml
 [wallpaper]
@@ -172,7 +172,7 @@ auto_prune = true
 > Built-in integrations (`rex`, `jankyborders`, `waybar`, …) need no files
 > copied anywhere — listing the name is the whole install (run
 > `kwall hooks` for the full list). For a no-warning starting point, copy
-> `contrib/config.example.toml` instead (empty lists) and add names as you
+> `assets/config.example.toml` instead (empty lists) and add names as you
 > enable each piece.
 
 Per-OS list semantics, for `integrations.enabled`:
@@ -238,7 +238,7 @@ bundle's hook. Only enabled templates render:
   stale output from `~/.cache/wal/` yourself if you want it gone.
 
 Exact include/import lines for each app's own config are in
-[`contrib/README.md`](contrib/README.md). Rendering alone changes nothing
+[`assets/README.md`](assets/README.md). Rendering alone changes nothing
 until the app config references the rendered file.
 
 Template files are text with placeholders: `{wallpaper}`, `{wallpaper_json}`,
@@ -270,7 +270,7 @@ from the enabled integrations (resolved per-OS as above), in listed order:
 
 Ready-made macOS leaves (`rex`, `jankyborders`) are built in — just list
 them under `[integrations.darwin]`. Setup details and prerequisites for each
-are in [`contrib/README.md`](contrib/README.md). No Linux leaves ship yet —
+are in [`assets/README.md`](assets/README.md). No Linux leaves ship yet —
 write your own leaf that reads `$KWALL_WAL_DIR/colors.sh` or `colors.json`,
 drop it at `~/.config/kwall/hooks/<name>.sh` (with `chmod +x`), and list
 `<name>` under `[integrations.linux]`; which compositor hook you list is
@@ -327,9 +327,7 @@ internal/fzf/                fzf picker spawning (folder navigation, preview hoo
 internal/preview/            kitten icat previews + thumbnail cache
 internal/wallpaper/          wallpaper backends, state file, hook-leaf execution
 internal/colors/             palette extraction, core + integration templates, Kitty reload
-assets/                      built-in hook leaves + app templates (embedded) and the integration registry
-contrib/README.md            per-integration setup checklists (contrib/hooks|templates symlink to assets/)
-contrib/config.example.toml  starter config
+assets/                      built-in hook leaves + app templates (embedded), integration registry, per-integration setup notes (README.md), starter config (config.example.toml)
 ```
 
 See `LICENSE`.

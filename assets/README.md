@@ -1,19 +1,42 @@
-# contrib — integration setup notes
+# assets — built-in integrations
 
 The hook leaves and app templates are **built into the kwall binary**
-(they live in `assets/`; `contrib/hooks` and `contrib/templates` are
-symlinks to them). You activate them by name in
-`~/.config/kwall/config.toml` under `[integrations] enabled` — run
-`kwall hooks` to list what's available. Nothing needs copying, and local
-files are only needed to *override* a built-in or add your own.
+(embedded from the `hooks/` and `templates/` directories here). You
+activate them by name in `~/.config/kwall/config.toml` under
+`[integrations] enabled` — run `kwall hooks` to list what's available.
+Nothing needs copying, and local files are only needed to *override* a
+built-in or add your own.
 
 ```text
-contrib/
+assets/
+├── hooks/                built-in hook leaves (<name>.sh)
+├── templates/            built-in app templates
+├── integrations.go       registry: bundle name → template(s) + hook
 ├── config.example.toml   uncommented starter config — copy to ~/.config/kwall/config.toml
-├── hooks/                symlink → ../assets/hooks/ (built-in leaves)
-├── templates/            symlink → ../assets/templates/ (built-in templates)
 └── README.md             this file
 ```
+
+## Adding a new leaf or template
+
+1. Drop the file in: `assets/hooks/<name>.sh` for a hook leaf, or
+   `assets/templates/<filename>` for a template. Leaves are POSIX `sh`
+   with a `# kwall-hook: name=… os=… requires=…` header, a
+   `$KWALL_PALETTE_READY` guard, and exit `0` when a prerequisite is
+   missing. Templates are plain text with `{color0}`-style placeholders
+   (see the table below).
+2. Register the bundle in `integrations.go` — one entry naming the
+   template file(s) and/or the hook, e.g.
+   `"waybar": {Templates: []string{"colors-waybar.css"}, Hook: "waybar", OS: "linux"}`.
+   This entry is also what makes the name show up in `kwall hooks`;
+   `go test ./...` fails if a shipped file has no bundle or a bundle
+   references a missing file.
+3. Add the file(s) and integration to the tables below, plus any
+   app-config snippet the user must add themselves.
+
+Rebuild (and publish, if shipping it) — embedded files are compiled in
+at build time. For a purely personal leaf/template, skip all this:
+drop it in `~/.config/kwall/hooks/` (with `chmod +x`) or
+`~/.config/wal/templates/` and list its name — no code change needed.
 
 To customise a built-in, copy it into your config dir
 (`~/.config/kwall/hooks/<name>.sh` with `chmod +x`, or
@@ -29,7 +52,7 @@ missing-file warnings). Copy and edit it instead of starting from a blank
 file:
 
 ```sh
-cp contrib/config.example.toml ~/.config/kwall/config.toml
+cp assets/config.example.toml ~/.config/kwall/config.toml
 ```
 
 This template is the *safe* starting point (empty lists). The main README
