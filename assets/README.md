@@ -83,10 +83,9 @@ chmod +x ~/.config/kwall/hooks/<name>.sh
 Leaves are executed directly (shebang + executable bit for local files;
 built-ins are extracted executable), in listed order, after each wallpaper
 change. They receive the wallpaper path as `$1`, an optional thumbnail as
-`$2`, and the environment variables documented in the main README
-(`$KWALL_WALLPAPER`, `$KWALL_THUMBNAIL`, `$KWALL_OS`, `$KWALL_HOOK`,
-`$KWALL_WAL_DIR`, `$KWALL_PALETTE_READY`). Palette-dependent leaves must
-skip cleanly (exit 0) when `$KWALL_PALETTE_READY` is `0`.
+`$2`, and the environment variables in the hook leaf contract below.
+Palette-dependent leaves must skip cleanly (exit 0) when
+`$KWALL_PALETTE_READY` is `0`.
 
 ## Enabling a template
 
@@ -133,8 +132,8 @@ or `$KWALL_WAL_DIR/colors.json` like the leaves below.
    (`command -v python3`; on a fresh Mac run `xcode-select --install` if
    it's missing).
 1. Add `"rex"` to `[integrations.darwin] enabled` (built-in — nothing to copy; copy `assets/hooks/rex.sh` into `~/.config/kwall/hooks/` + `chmod +x` only to customise it).
-3. In Rex, enable **Settings > General > Remote Control** and keep Rex running.
-4. Change wallpaper with kwall. Success is silent. If the theme file at
+2. In Rex, enable **Settings > General > Remote Control** and keep Rex running.
+3. Change wallpaper with kwall. Success is silent. If the theme file at
    `~/.config/rex/themes/kitty-wal` refreshes but Rex's palette doesn't
    change, the hook warns — that means the CLI/client was unavailable or
    Remote Control is off. You can always import the theme file manually
@@ -268,3 +267,190 @@ complete when all of these are covered here:
 Compositor/app selection is always the user's explicit config list — leaves
 must never probe the session (no `SWAYSOCK`, `HYPRLAND_INSTANCE_SIGNATURE`,
 `XDG_CURRENT_DESKTOP`, …) to decide whether to run.
+
+---
+
+# Reference (the nitty-gritty)
+
+Everything here is the detailed companion to the short main `README.md`.
+
+## Configuration reference
+
+Optional file: `~/.config/kwall/config.toml`. On the first run that loads
+configuration, kwall creates the config directory layout if missing:
+`~/.config/kwall/`, `~/.config/kwall/hooks/`, `~/.config/wal/templates/`,
+and a commented starter `config.toml`. Existing files are never
+overwritten; failures here (e.g. a read-only declarative config) only
+warn — kwall runs on built-in defaults without them.
+
+Precedence: CLI flags > env vars > config file > defaults.
+`XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and `XDG_STATE_HOME` are honoured
+if set to absolute paths.
+
+| Path | Default |
+|---|---|
+| Config file | `~/.config/kwall/config.toml` |
+| Local hook overrides | `~/.config/kwall/hooks/<name>.sh` |
+| Local template overrides | `~/.config/wal/templates/<filename>` |
+| Colour cache (`wal` outputs) | `~/.cache/wal/` |
+| Extracted built-in hooks | `~/.cache/kwall/hooks/<name>.sh` |
+| Thumbnail cache | `~/.cache/kwall/thumbs/` |
+| Last wallpaper | `~/.local/state/kwall/current` |
+
+### Keys
+
+- `[wallpaper] dir` — wallpaper directory (default `~/Pictures/Wallpapers`).
+- `[wallpaper] backend` — `auto` (default), `plist`/`macos` (macOS 14+),
+  `osascript` (macOS ≤13), `wallpaper` (active Space only), `awww`/`swww` (Linux).
+- `[colors] enabled` (default `true`), `mode` (`dark` default | `light` |
+  `auto`), `saturation` / `contrast` (multipliers ≥ 0, default `1.0`),
+  `alpha` (background opacity 0..100, default `100`), `kitty_reload`
+  (default `true`: push palette live to open Kitty windows).
+- `[integrations] enabled` — base integration/leaf/template names (see
+  `kwall hooks`). `[cache] thumb_size` (default `1000`), `auto_prune`
+  (default `true`).
+
+Per-OS list semantics, for `integrations.enabled`:
+
+- If the OS-specific key (`[integrations.darwin]` / `[integrations.linux]`)
+  is **present** (even as an empty list), it fully overrides the base
+  list on that OS.
+- If absent, the base list applies.
+- Unknown OS sections (e.g. `[integrations.macos]`) warn at startup and
+  are ignored — sections must be spelled `darwin` or `linux`.
+
+Deprecated keys: `[templates] enabled`, `[reload] hooks`, and
+`reload.post_hook` warn once and are ignored — merge those names into
+`[integrations] enabled` (template filenames and hook names both work
+as direct entries). Legacy `[reload] kitty` still applies when
+`colors.kitty_reload` is absent, with a deprecation warning.
+
+### Environment variables
+
+| Variable | Effect |
+|---|---|
+| `WALLPAPER_DIR` | wallpaper directory |
+| `KWALL_BACKEND` | `auto`, `plist`/`macos`, `osascript`, `wallpaper`, `awww`/`swww` |
+| `KWALL_AWWW_ARGS` | extra flags for `awww img`, e.g. `--resize fit --outputs DP-1` |
+| `KWALL_COLORS=1/0` | enable/disable palette extraction (default on; `KWALL_PYWAL` is a legacy alias) |
+| `KWALL_COLOR_MODE` | `dark`, `light`, or `auto` |
+| `KWALL_ALPHA` | background opacity percentage 0..100 |
+| `KWALL_RELOAD_KITTY=1/0` | live-push palette to open Kitty windows (default on) |
+| `KWALL_THUMB_SIZE` | thumbnail longest edge in px (default `1000`) |
+| `KWALL_UNICODE_PLACEHOLDER=0` | disable Kitty unicode placeholders in previews if they misrender |
+
+`awww` also reads its own variables (`AWWW_TRANSITION`, etc.) as usual.
+
+## Colours reference
+
+On every change (when colours are enabled), kwall extracts a palette in
+pure Go and always writes the core outputs to `~/.cache/wal/`:
+
+- `colors.sh` — shell variables (`color0`…`color15`, `background`, …)
+- `colors.json` — the same palette as JSON, for tools that prefer data
+- `colors-kitty.conf` — Kitty colours (also carries `background_opacity`,
+  controlled by `KWALL_ALPHA`), also pushed live to open windows when
+  launched inside Kitty with `allow_remote_control yes` and
+  `kitty_reload` enabled
+- `sequences` — pywal-compatible OSC escape sequences
+
+For new Kitty windows to start with palette colours, add below your
+other colour includes in `kitty.conf`:
+
+```conf
+include ~/.cache/wal/colors-kitty.conf
+```
+
+Template rendering semantics:
+
+- Only enabled templates render. A local file wins over the built-in of
+  the same filename; direct exact-filename entries render template-only
+  (no bundle hook).
+- Reserved core names (`colors.sh`, `colors.json`, `colors-kitty.conf`,
+  `sequences`) are refused with a warning — a manual template must never
+  overwrite a core output.
+- A rendered file still containing a placeholder (usually a typo such
+  as `{color1.strp}`) is skipped with a warning. Placeholder catalogue:
+  see "Templates" above.
+- Kwall never deletes cached outputs: disabling an integration stops
+  updates and leaves the last render in place — remove stale files from
+  `~/.cache/wal/` yourself.
+- Listed only for the other OS → dormant (no render, no warning).
+
+## Hook leaf contract
+
+After the wallpaper is set and colours rendered, kwall runs each hook
+leaf from the enabled integrations (per-OS resolution as above), in
+listed order, sequentially:
+
+- **Resolution:** `~/.config/kwall/hooks/<name>.sh` when that file
+  exists (executed directly; shebang + executable bit required),
+  otherwise the built-in leaf embedded in the binary, extracted to
+  `~/.cache/kwall/hooks/<name>.sh` (rewritten only when the embedded
+  copy changes) and executed the same way.
+- **Arguments:** `$1` = wallpaper path; `$2` = cached thumbnail, only
+  when one was generated.
+- **Environment:** `$KWALL_WALLPAPER`, `$KWALL_OS` (`darwin`/`linux`),
+  `$KWALL_HOOK`, `$KWALL_WAL_DIR` (the wal cache dir), and
+  `$KWALL_PALETTE_READY` — `1` only when this run successfully rendered
+  the core palette. `$KWALL_THUMBNAIL` mirrors `$2` (set only when a
+  thumbnail was generated). Palette-dependent leaves must check
+  `$KWALL_PALETTE_READY` and skip cleanly (exit 0 with a note) when it
+  is `0`, rather than applying stale colours.
+- **Limits:** 15-second timeout per leaf; on expiry its whole process
+  group is killed. Missing, non-executable, failing, or timed-out
+  leaves warn by name and never stop later hooks or fail the wallpaper
+  change.
+
+Writing your own leaf: keep it POSIX `sh`, working-directory
+independent (use `$KWALL_WAL_DIR` and the `XDG_*` variables, not
+relative paths), quick and idempotent, and redirect stdio if you
+background anything. Exit `0` for "done" and for "prerequisite missing,
+skipped"; non-zero only when the action was attempted and failed.
+Don't call `kwall set`/`random` from a leaf (that recurses into the
+hook list), and never probe the session to decide whether to run.
+
+## Troubleshooting
+
+| Symptom | Likely cause & fix |
+|---|---|
+| `no images found` / wallpaper directory does not exist | The directory doesn't exist or is empty, or an env var (`WALLPAPER_DIR`) points elsewhere and overrides `wallpaper.dir` — env wins. Create/populate the dir kwall actually sees (`kwall current` prints the *file* it resolved). |
+| Picker previews blank, garbled, or very slow | Run inside Kitty (previews use `kitten icat`); install a thumbnailer (`sips` is built in on macOS; ImageMagick/`magick` or `ffmpeg` on Linux) and run `kwall cache`; try `KWALL_UNICODE_PLACEHOLDER=0` if previews misrender. |
+| `kwall cache` fails on Linux | No thumbnailer found — install ImageMagick or ffmpeg, or skip caching (picker falls back to full-size previews). |
+| Colours don't change in Kitty | The `include ~/.cache/wal/colors-kitty.conf` line is missing or another theme include comes *after* it; colours are disabled (`KWALL_COLORS=0` / `colors.enabled=false`); live push is disabled (`colors.kitty_reload=false` / `KWALL_RELOAD_KITTY=0` — new windows still pick colours up via the include); or kwall was run outside Kitty with remote control off (new windows still pick colours up via the include once you run `kwall set` once). |
+| App colours stale after disabling an integration | By design kwall never deletes `~/.cache/wal/` files — the app keeps reading the last rendered copy. Delete the cached file (and/or its include line) yourself. |
+| `integration "<name>": unknown … (skipped)` | The name matches no built-in integration and no local template/hook file. Run `kwall hooks` for built-in names, fix the typo, or remove the name. |
+| `hook "<name>": … not executable … (skipped)` | `chmod +x ~/.config/kwall/hooks/<name>.sh` (only local override leaves need this; built-ins are extracted executable). |
+| Hook skipped: palette not ready | Colours are disabled or palette rendering failed earlier in the same run — look for the `kwall: warning: colors: …` line above it. Palette-dependent leaves intentionally do nothing rather than apply stale colours. |
+| `rex` theme file refreshes but Rex palette doesn't change | Remote Control is off or no Rex client is running — enable **Settings > General > Remote Control**, keep Rex open, or import `~/.config/rex/themes/kitty-wal` manually. |
+| `jankyborders` skipped (daemon/command) | The `borders` daemon isn't running or `borders` isn't on `PATH` for the launching environment (shell profiles don't apply to GUI/cron launches). Start the daemon and ensure `which borders` succeeds in the same context you run kwall from. |
+| Config changes seem ignored | Env vars override the file (`WALLPAPER_DIR`, `KWALL_COLORS`, …); OS sections must be spelled `darwin`/`linux` (not `macos`); a GUI/cron launch may see a different `XDG_CONFIG_HOME` than your shell. |
+| Old `[templates]`/`[reload] hooks`/`post-hook.sh` stopped working | Removed by design: merge those names into `[integrations] enabled`; built-in leaves/templates need no local copies anymore. |
+
+## Platform notes
+
+- **macOS:** on macOS 14+, the default `plist` backend updates the
+  wallpaper across every Space and display without Automation
+  permission. With `KWALL_BACKEND=osascript` (or macOS 13 and earlier)
+  macOS asks your terminal for System Events control and only the
+  active Space updates.
+- **Linux:** `awww` applies the wallpaper to all monitors by default;
+  use `KWALL_AWWW_ARGS="--outputs DP-1"` to target one. kwall starts
+  `awww-daemon` if it isn't running (add `exec-once = awww-daemon` to
+  your compositor config to have it up from login); an older `swww`
+  install is used automatically if `awww` isn't found. HEIC needs an
+  ImageMagick build with libheif.
+- Run `kwall cache` once so the first scroll through the picker is
+  instant.
+
+## Repository layout
+
+```text
+main.go                      CLI dispatch, picker rows
+assets/                      built-in hook leaves + app templates (embedded), integration registry, config.example.toml, this file
+internal/config/             env vars, XDG paths, per-OS config resolution, image discovery
+internal/fzf/                fzf picker spawning (folder navigation, preview hookup)
+internal/preview/            kitten icat previews + thumbnail cache
+internal/wallpaper/          wallpaper backends, state file, hook-leaf execution
+internal/colors/             palette extraction, core + integration templates, Kitty reload
+```
