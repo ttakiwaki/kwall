@@ -10,12 +10,14 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"kwall/assets"
 	"kwall/internal/config"
 )
 
-// Only the core outputs are embedded. Optional app templates live as
-// copyable source files in contrib/templates/ and are rendered from the
-// user's ~/.config/wal/templates/ directory when listed in config.
+// Only the core outputs are embedded here. Optional app templates are
+// embedded in kwall/assets and rendered only when enabled via an
+// integration; a same-named file in ~/.config/wal/templates/ overrides
+// the built-in copy.
 //
 //go:embed templates/colors.sh templates/colors.json templates/colors-kitty.conf
 var embeddedTemplates embed.FS
@@ -125,14 +127,15 @@ func buildSequences(p *Palette) []byte {
 	return []byte(b.String())
 }
 
-// RenderAll writes the core files and sequences, then renders each manual
-// template listed in cfg.Templates.Enabled from
-// ~/.config/wal/templates/<filename> into cfg.WalCacheDir (~/.cache/wal/).
-// Manual templates that are missing, invalid, reserved, or left with
-// unreplaced placeholders are warned about and skipped; core failures are
-// returned as errors. Rendered cache files are never pruned: unlisting a
-// template stops it updating and leaves the last render in place.
-func RenderAll(cfg *config.Config, p *Palette) error {
+// RenderAll writes the core files and sequences, then renders each template
+// named in templateNames into cfg.WalCacheDir (~/.cache/wal/). Each file is
+// read from the user's ~/.config/wal/templates/ when present there,
+// otherwise from the built-ins embedded in kwall/assets. Templates that are
+// missing, invalid, reserved, or left with unreplaced placeholders are
+// warned about and skipped; core failures are returned as errors. Rendered
+// cache files are never pruned: disabling an integration stops its template
+// updating and leaves the last render in place.
+func RenderAll(cfg *config.Config, p *Palette, templateNames []string) error {
 	if err := os.MkdirAll(cfg.WalCacheDir, 0o755); err != nil {
 		return fmt.Errorf("create wal cache dir: %w", err)
 	}
@@ -163,13 +166,13 @@ func RenderAll(cfg *config.Config, p *Palette) error {
 
 	userDir := filepath.Join(cfg.WalConfigDir, "templates")
 	rendered := make(map[string]bool)
-	for _, entry := range cfg.Templates.Enabled {
+	for _, entry := range templateNames {
 		name := strings.TrimSpace(entry)
 		if name == "" || rendered[name] {
 			continue
 		}
 		rendered[name] = true
-		if !validTemplateName(name) {
+		if !assets.ValidTemplateName(name) {
 			fmt.Fprintf(os.Stderr, "kwall: warning: template %q: invalid template filename (skipped)\n", entry)
 			continue
 		}
@@ -180,8 +183,13 @@ func RenderAll(cfg *config.Config, p *Palette) error {
 		srcPath := filepath.Join(userDir, name)
 		raw, err := os.ReadFile(srcPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "kwall: warning: template %q listed but not found/readable at %s (skipped): %v\n", name, srcPath, err)
-			continue
+			// No user copy: fall back to the built-in template, if any.
+			if builtin, ok := assets.TemplateSource(name); ok {
+				raw = builtin
+			} else {
+				fmt.Fprintf(os.Stderr, "kwall: warning: template %q listed but not found at %s and no built-in copy (skipped): %v\n", name, srcPath, err)
+				continue
+			}
 		}
 		out := repl.Replace(string(raw))
 		if hasLeftoverPlaceholder(out) {
@@ -194,18 +202,6 @@ func RenderAll(cfg *config.Config, p *Palette) error {
 		}
 	}
 	return nil
-}
-
-// validTemplateName reports whether name is a plain filename (no directory
-// separators or traversal) suitable for a manual template entry.
-func validTemplateName(name string) bool {
-	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
-		return false
-	}
-	if strings.Contains(name, "/") || strings.Contains(name, `\`) {
-		return false
-	}
-	return filepath.Base(name) == name
 }
 
 func writeAtomic(dest string, data []byte) error {

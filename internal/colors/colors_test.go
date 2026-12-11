@@ -118,10 +118,8 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 			Contrast:   1.0,
 			Alpha:      85,
 		},
-		Templates: config.TemplatesConfig{
-			Enabled: []string{"custom.conf", "missing.conf", "bad.conf", "colors.sh", "../evil.conf", "custom.conf"},
-		},
 	}
+	templateNames := []string{"custom.conf", "missing.conf", "bad.conf", "colors.sh", "../evil.conf", "custom.conf"}
 
 	p, err := Extract(imgPath, imgPath, Options{
 		Mode:       cfg.Colors.Mode,
@@ -132,7 +130,7 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := RenderAll(cfg, p); err != nil {
+	if err := RenderAll(cfg, p, templateNames); err != nil {
 		t.Fatal(err)
 	}
 
@@ -185,19 +183,58 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 	}
 }
 
-func TestContribTemplatesRender(t *testing.T) {
+func TestBuiltinTemplatesRender(t *testing.T) {
 	dir := t.TempDir()
 	imgPath := filepath.Join(dir, "wall.png")
 	writeTestPNG(t, imgPath, false)
 
-	srcDir := filepath.Join("..", "..", "contrib", "templates")
+	// Built-in templates must render with no user files present at all:
+	// nothing is copied into the wal config dir here.
+	srcDir := filepath.Join("..", "..", "assets", "templates")
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) == 0 {
-		t.Fatal("no contrib templates found")
+		t.Fatal("no built-in templates found")
 	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+
+	walCfg := filepath.Join(dir, "config", "wal")
+	walCache := filepath.Join(dir, "cache", "wal")
+	cfg := &config.Config{
+		WalConfigDir: walCfg,
+		WalCacheDir:  walCache,
+		Colors:       config.ColorsConfig{Enabled: true, Mode: "dark", Saturation: 1.0, Contrast: 1.0, Alpha: 100},
+	}
+	p, err := Extract(imgPath, imgPath, Options{Mode: "dark", Saturation: 1.0, Contrast: 1.0, Alpha: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RenderAll(cfg, p, names); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(walCache, name))
+		if err != nil {
+			t.Errorf("built-in template %s did not render: %v", name, err)
+			continue
+		}
+		if hasLeftoverPlaceholder(string(data)) {
+			t.Errorf("built-in template %s has unreplaced placeholders", name)
+		}
+	}
+}
+
+func TestRenderAllUserTemplateOverridesBuiltin(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "wall.png")
+	writeTestPNG(t, imgPath, false)
 
 	walCfg := filepath.Join(dir, "config", "wal")
 	walCache := filepath.Join(dir, "cache", "wal")
@@ -205,42 +242,28 @@ func TestContribTemplatesRender(t *testing.T) {
 	if err := os.MkdirAll(userTplDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(srcDir, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(userTplDir, e.Name()), raw, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, e.Name())
+	// Same filename as a built-in template; the user copy must win.
+	custom := "/* user override */\n@define-color color0 {color0};\n"
+	if err := os.WriteFile(filepath.Join(userTplDir, "colors-waybar.css"), []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
 	}
-
 	cfg := &config.Config{
 		WalConfigDir: walCfg,
 		WalCacheDir:  walCache,
 		Colors:       config.ColorsConfig{Enabled: true, Mode: "dark", Saturation: 1.0, Contrast: 1.0, Alpha: 100},
-		Templates:    config.TemplatesConfig{Enabled: names},
 	}
 	p, err := Extract(imgPath, imgPath, Options{Mode: "dark", Saturation: 1.0, Contrast: 1.0, Alpha: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := RenderAll(cfg, p); err != nil {
+	if err := RenderAll(cfg, p, []string{"colors-waybar.css"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(walCache, name))
-		if err != nil {
-			t.Errorf("contrib template %s did not render: %v", name, err)
-			continue
-		}
-		if hasLeftoverPlaceholder(string(data)) {
-			t.Errorf("contrib template %s has unreplaced placeholders", name)
-		}
+	out, err := os.ReadFile(filepath.Join(walCache, "colors-waybar.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "user override") {
+		t.Errorf("built-in template won over user copy:\n%s", out)
 	}
 }

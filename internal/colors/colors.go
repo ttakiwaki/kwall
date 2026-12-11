@@ -13,9 +13,9 @@ import (
 const kittyReloadTimeout = 5 * time.Second
 
 // Run extracts a 16-color palette from imgPath (preferring a small cached
-// thumbnail), writes all configured templates to cfg.WalCacheDir, and reloads
-// Kitty colors live when enabled and running inside Kitty.
-func Run(cfg *config.Config, imgPath, wallpaperPath string) error {
+// thumbnail), writes the core outputs and templateNames to cfg.WalCacheDir,
+// and reloads Kitty colors live when enabled and running inside Kitty.
+func Run(cfg *config.Config, imgPath, wallpaperPath string, templateNames []string) error {
 	p, err := Extract(imgPath, wallpaperPath, Options{
 		Mode:       cfg.Colors.Mode,
 		Saturation: cfg.Colors.Saturation,
@@ -25,10 +25,10 @@ func Run(cfg *config.Config, imgPath, wallpaperPath string) error {
 	if err != nil {
 		return err
 	}
-	if err := RenderAll(cfg, p); err != nil {
+	if err := RenderAll(cfg, p, templateNames); err != nil {
 		return err
 	}
-	if cfg.Reload.Kitty {
+	if cfg.Colors.KittyReload {
 		reloadKitty(cfg)
 	}
 	return nil

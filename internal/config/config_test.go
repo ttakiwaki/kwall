@@ -153,6 +153,7 @@ func TestLoadTOMLAndPrecedence(t *testing.T) {
 	t.Setenv("KWALL_BACKEND", "")
 	t.Setenv("KWALL_COLORS", "")
 	t.Setenv("KWALL_PYWAL", "")
+	t.Setenv("KWALL_RELOAD_KITTY", "")
 
 	tomlPath := filepath.Join(home, ".config", "kwall", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(tomlPath), 0o755); err != nil {
@@ -169,13 +170,10 @@ mode = "light"
 saturation = 1.25
 contrast = 1.15
 alpha = 85
+kitty_reload = false
 
-[templates]
-enabled = ["colors-waybar.css", "colors-waybar.css"]
-
-[reload]
-kitty = false
-hooks = ["rex", "jankyborders", "rex"]
+[integrations]
+enabled = ["waybar", "rex", "waybar"]
 
 [cache]
 thumb_size = 256
@@ -198,11 +196,11 @@ auto_prune = false
 	if cfg.Colors.Enabled != false || cfg.Colors.Mode != "light" || cfg.Colors.Saturation != 1.25 || cfg.Colors.Contrast != 1.15 || cfg.Colors.Alpha != 85 {
 		t.Errorf("Colors = %+v", cfg.Colors)
 	}
-	if want := []string{"colors-waybar.css"}; !reflect.DeepEqual(cfg.Templates.Enabled, want) {
-		t.Errorf("Templates.Enabled = %v, want %v", cfg.Templates.Enabled, want)
+	if want := []string{"waybar", "rex"}; !reflect.DeepEqual(cfg.Integrations.Enabled, want) {
+		t.Errorf("Integrations.Enabled = %v, want %v", cfg.Integrations.Enabled, want)
 	}
-	if cfg.Reload.Kitty != false || !reflect.DeepEqual(cfg.Reload.Hooks, []string{"rex", "jankyborders"}) {
-		t.Errorf("Reload = %+v", cfg.Reload)
+	if cfg.Colors.KittyReload {
+		t.Errorf("Colors.KittyReload = true, want false")
 	}
 	if cfg.Cache.ThumbSize != 256 || cfg.Cache.AutoPrune != false {
 		t.Errorf("Cache = %+v", cfg.Cache)
@@ -234,20 +232,14 @@ auto_prune = false
 
 func TestResolveListPerOS(t *testing.T) {
 	data, err := parseTOML(`
-[templates]
-enabled = ["colors-waybar.css"]
+[integrations]
+enabled = ["waybar"]
 
-[templates.darwin]
-enabled = ["colors-alacritty.toml", "colors-alacritty.toml"]
+[integrations.darwin]
+enabled = ["rex", "rex"]
 
-[templates.linux]
+[integrations.linux]
 enabled = []
-
-[reload]
-hooks = ["shared"]
-
-[reload.darwin]
-hooks = ["rex"]
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -258,11 +250,9 @@ hooks = ["rex"]
 		goos           string
 		want           []string
 	}{
-		{"templates.enabled", "templates.darwin.enabled", "darwin", []string{"colors-alacritty.toml"}},
-		{"templates.enabled", "templates.linux.enabled", "linux", []string{}},
-		{"reload.hooks", "reload.darwin.hooks", "darwin", []string{"rex"}},
-		{"reload.hooks", "reload.linux.hooks", "linux", []string{"shared"}},
-		{"reload.hooks", "reload.plan9.hooks", "plan9", []string{"shared"}},
+		{"integrations.enabled", "integrations.darwin.enabled", "darwin", []string{"rex"}},
+		{"integrations.enabled", "integrations.linux.enabled", "linux", []string{}},
+		{"integrations.enabled", "integrations.plan9.enabled", "plan9", []string{"waybar"}},
 	}
 	for _, c := range cases {
 		got, err := resolveList(data, c.baseKey, c.osKey)
@@ -279,7 +269,7 @@ hooks = ["rex"]
 	}
 
 	// Absent everywhere resolves to nil.
-	got, err := resolveList(data, "reload.hooks", "reload.freebsd.hooks")
+	got, err := resolveList(data, "integrations.enabled", "integrations.freebsd.enabled")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,22 +278,22 @@ hooks = ["rex"]
 
 func TestUnknownOSSections(t *testing.T) {
 	data, err := parseTOML(`
-[reload.macos]
-hooks = ["rex"]
+[integrations.macos]
+enabled = ["rex"]
 
-[templates.plan9]
+[integrations.plan9]
 enabled = []
 
-[reload.darwin]
-hooks = ["rex"]
+[integrations.darwin]
+enabled = ["rex"]
 
-[templates]
+[integrations]
 enabled = []
 `)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"reload.macos", "templates.plan9"}
+	want := []string{"integrations.macos", "integrations.plan9"}
 	if got := unknownOSSections(data); !reflect.DeepEqual(got, want) {
 		t.Errorf("unknownOSSections = %v, want %v", got, want)
 	}
@@ -354,5 +344,42 @@ func TestLoadScaffoldsConfigAndDirs(t *testing.T) {
 	}
 	if cfg2.Colors.Alpha != 42 {
 		t.Errorf("custom config alpha = %d, want 42", cfg2.Colors.Alpha)
+	}
+}
+
+func TestLoadIgnoresDeprecatedIntegrationKeys(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("WALLPAPER_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("KWALL_RELOAD_KITTY", "")
+
+	tomlPath := filepath.Join(home, ".config", "kwall", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(tomlPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := `
+[templates]
+enabled = ["colors-waybar.css"]
+
+[reload]
+kitty = false
+hooks = ["rex"]
+`
+	if err := os.WriteFile(tomlPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Integrations.Enabled) != 0 {
+		t.Errorf("Integrations.Enabled = %v, want empty (deprecated keys ignored)", cfg.Integrations.Enabled)
+	}
+	// Legacy reload.kitty is still honoured when colors.kitty_reload is absent.
+	if cfg.Colors.KittyReload {
+		t.Error("Colors.KittyReload = true, want false from legacy reload.kitty")
 	}
 }

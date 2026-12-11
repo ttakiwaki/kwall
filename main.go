@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"kwall/assets"
 	"kwall/internal/config"
 	"kwall/internal/fzf"
 	"kwall/internal/preview"
@@ -27,6 +28,7 @@ Usage:
   kwall set <path>       set a specific image as the wallpaper
   kwall random           set a random wallpaper from the wallpaper directory
   kwall current          show the current wallpaper path (and preview in Kitty)
+  kwall hooks            list built-in integrations and local override files
   kwall cache [--prune]  pre-generate thumbnails (and prune stale entries)
   kwall version          print the version
 
@@ -44,15 +46,16 @@ Environment:
   KWALL_THUMB_SIZE       thumbnail longest edge in px (default 1000)
   KWALL_UNICODE_PLACEHOLDER=0   disable kitty's unicode placeholder mode in previews
 
-Hooks: each name listed under [reload] hooks (or [reload.darwin] /
-[reload.linux] on that OS) in ~/.config/kwall/config.toml runs the leaf
-~/.config/kwall/hooks/<name>.sh after each change, with the wallpaper
-path as $1 and a small cached JPEG thumbnail as $2. Leaves also receive
-$KWALL_WALLPAPER, $KWALL_THUMBNAIL, $KWALL_OS, $KWALL_HOOK,
-$KWALL_WAL_DIR and $KWALL_PALETTE_READY (1 only when this run rendered
-the core palette). Manual templates: filenames listed under
-[templates] enabled (or [templates.darwin] / [templates.linux]) are
-rendered from ~/.config/wal/templates/ into ~/.cache/wal/.
+Integrations: each name listed under [integrations] enabled (or
+[integrations.darwin] / [integrations.linux] on that OS) in
+~/.config/kwall/config.toml enables a built-in bundle (run 'kwall hooks'
+to list them): its templates render into ~/.cache/wal/ and its hook leaf,
+if any, runs after each change with the wallpaper path as $1 and a small
+cached JPEG thumbnail as $2. Leaves also receive $KWALL_WALLPAPER,
+$KWALL_THUMBNAIL, $KWALL_OS, $KWALL_HOOK, $KWALL_WAL_DIR and
+$KWALL_PALETTE_READY (1 only when this run rendered the core palette).
+A same-named file in ~/.config/kwall/hooks/<name>.sh or
+~/.config/wal/templates/<filename> overrides the built-in copy.
 `
 
 func main() {
@@ -91,6 +94,8 @@ func run(args []string) error {
 		return cmdRandom(cfg)
 	case "current":
 		return cmdCurrent(cfg)
+	case "hooks":
+		return cmdHooks(cfg)
 	case "cache":
 		return cmdCache(cfg, args[1:])
 	case "preview": // hidden: called by fzf --preview
@@ -259,6 +264,65 @@ func cmdCurrent(cfg *config.Config) error {
 		if _, err := os.Stat(cur); err == nil {
 			return preview.Show(cfg, cur)
 		}
+	}
+	return nil
+}
+
+// integrationDesc summarises a built-in bundle for `kwall hooks`.
+func integrationDesc(b assets.Integration) string {
+	switch {
+	case len(b.Templates) > 0 && b.Hook != "":
+		return fmt.Sprintf("template %s + hook %s", strings.Join(b.Templates, ", "), b.Hook)
+	case len(b.Templates) > 0:
+		return "template " + strings.Join(b.Templates, ", ")
+	case b.Hook != "":
+		return "hook " + b.Hook
+	default:
+		return ""
+	}
+}
+
+func cmdHooks(cfg *config.Config) error {
+	enabled := map[string]bool{}
+	for _, name := range cfg.Integrations.Enabled {
+		enabled[name] = true
+	}
+	fmt.Println("Built-in integrations — enable under [integrations] enabled in ~/.config/kwall/config.toml:")
+	for _, name := range assets.IntegrationNames() {
+		b := assets.Integrations[name]
+		osLabel := b.OS
+		if osLabel == "" {
+			osLabel = "any"
+		}
+		mark := ""
+		if enabled[name] {
+			mark = "  (enabled)"
+		}
+		fmt.Printf("  %-18s %-45s %s%s\n", name, integrationDesc(b), osLabel, mark)
+	}
+
+	fmt.Println("\nLocal files (custom names, or overrides of built-ins):")
+	hooksDir := filepath.Join(cfg.ConfigDir, "hooks")
+	if entries, err := os.ReadDir(hooksDir); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".sh") {
+				fmt.Printf("  hook      %-18s %s\n", strings.TrimSuffix(e.Name(), ".sh"), filepath.Join(hooksDir, e.Name()))
+			}
+		}
+	}
+	tplDir := filepath.Join(cfg.WalConfigDir, "templates")
+	if entries, err := os.ReadDir(tplDir); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				fmt.Printf("  template  %-18s %s\n", e.Name(), filepath.Join(tplDir, e.Name()))
+			}
+		}
+	}
+
+	if len(cfg.Integrations.Enabled) > 0 {
+		fmt.Printf("\nEnabled on this OS: %s\n", strings.Join(cfg.Integrations.Enabled, ", "))
+	} else {
+		fmt.Println("\nEnabled on this OS: (none)")
 	}
 	return nil
 }

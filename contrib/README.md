@@ -1,22 +1,25 @@
-# contrib — copyable hooks and templates
+# contrib — integration setup notes
 
-Everything in this directory is **source material, not installed
-automatically**. The kwall binary does not embed these files and does not
-search for them at runtime. You copy the individual leaves and templates you
-want into your config directories, make hooks executable, and activate them
-by name in `~/.config/kwall/config.toml`.
+The hook leaves and app templates are **built into the kwall binary**
+(they live in `assets/`; `contrib/hooks` and `contrib/templates` are
+symlinks to them). You activate them by name in
+`~/.config/kwall/config.toml` under `[integrations] enabled` — run
+`kwall hooks` to list what's available. Nothing needs copying, and local
+files are only needed to *override* a built-in or add your own.
 
 ```text
 contrib/
 ├── config.example.toml   uncommented starter config — copy to ~/.config/kwall/config.toml
-├── hooks/                shell leaves, often copied to ~/.config/kwall/hooks/
-├── templates/            app colour templates, copied to ~/.config/wal/templates/
+├── hooks/                symlink → ../assets/hooks/ (built-in leaves)
+├── templates/            symlink → ../assets/templates/ (built-in templates)
 └── README.md             this file
 ```
 
-`contrib/` is the canonical source. Copies in your config dirs are snapshots:
-to update one, re-copy from here (that overwrites local edits — keep personal
-changes in your own fork of the file if you need them to survive).
+To customise a built-in, copy it into your config dir
+(`~/.config/kwall/hooks/<name>.sh` with `chmod +x`, or
+`~/.config/wal/templates/<filename>`); the local copy wins over the
+built-in. Keep personal edits there — upstream updates to the built-in
+will not overwrite them (and will not reach you either).
 
 ## Config template
 
@@ -30,61 +33,71 @@ cp contrib/config.example.toml ~/.config/kwall/config.toml
 ```
 
 This template is the *safe* starting point (empty lists). The main README
-shows a populated example with hooks/templates already listed — only use
-that shape after you've copied the corresponding leaves/templates into
-place, or you'll get missing-file warnings.
+shows a populated example with integrations already listed.
 
-Then copy in the hook leaves and/or templates you want (below) and list them
-under `[reload.*] hooks` / `[templates.*] enabled`.
+Then list the integrations you want under `[integrations.*] enabled`
+(built-ins need no files copied in). Only copy a leaf/template into your
+config dirs if you want to override the built-in version.
 
-## Installing a hook leaf
+## Enabling a hook leaf
 
-```sh
-mkdir -p ~/.config/kwall/hooks
-cp contrib/hooks/<name>.sh ~/.config/kwall/hooks/
-chmod +x ~/.config/kwall/hooks/<name>.sh
-```
+Built-in leaves need no installation — list the integration name:
 
 ```toml
 # ~/.config/kwall/config.toml
-[reload.darwin]
-hooks = ["<name>"]   # name only, no .sh extension; order = run order
+[integrations.darwin]
+enabled = ["<name>"]   # bundle name; order of hooks = list order
 ```
 
-Leaves are executed directly (shebang + executable bit), in listed order,
-after each wallpaper change. They receive the wallpaper path as `$1`, an
-optional thumbnail as `$2`, and the environment variables documented in the
-main README (`$KWALL_WALLPAPER`, `$KWALL_THUMBNAIL`, `$KWALL_OS`,
-`$KWALL_HOOK`, `$KWALL_WAL_DIR`, `$KWALL_PALETTE_READY`). Palette-dependent
-leaves must skip cleanly (exit 0) when `$KWALL_PALETTE_READY` is `0`.
+To override a built-in leaf (or add your own), copy/customise it locally:
 
-## Installing a template
+```sh
+mkdir -p ~/.config/kwall/hooks
+cp assets/hooks/<name>.sh ~/.config/kwall/hooks/
+chmod +x ~/.config/kwall/hooks/<name>.sh
+```
+
+Leaves are executed directly (shebang + executable bit for local files;
+built-ins are extracted executable), in listed order, after each wallpaper
+change. They receive the wallpaper path as `$1`, an optional thumbnail as
+`$2`, and the environment variables documented in the main README
+(`$KWALL_WALLPAPER`, `$KWALL_THUMBNAIL`, `$KWALL_OS`, `$KWALL_HOOK`,
+`$KWALL_WAL_DIR`, `$KWALL_PALETTE_READY`). Palette-dependent leaves must
+skip cleanly (exit 0) when `$KWALL_PALETTE_READY` is `0`.
+
+## Enabling a template
+
+Built-in templates need no installation — enable the integration that
+bundles them (or the exact filename for a template-only enable):
+
+```toml
+# ~/.config/kwall/config.toml
+[integrations.linux]
+enabled = ["waybar"]               # bundle: renders colors-waybar.css
+# enabled = ["colors-waybar.css"]  # equivalent, template only
+```
+
+To override a built-in template, copy/customise it locally:
 
 ```sh
 mkdir -p ~/.config/wal/templates
-cp contrib/templates/<filename> ~/.config/wal/templates/
+cp assets/templates/<filename> ~/.config/wal/templates/
 ```
 
-```toml
-# ~/.config/kwall/config.toml — exact filename, in the base list or the
-# section for the OS the file belongs to
-[templates.linux]
-enabled = ["colors-waybar.css"]
-```
-
-Only listed templates are rendered (to `~/.cache/wal/<filename>` on each
-colour run). A listed-but-missing file warns and is skipped; unlisted files
-in the templates dir are ignored. Rendering alone does nothing — your app
-config still has to include/import the rendered file from
-`~/.cache/wal/`. Unlisting a template stops it updating; kwall never deletes
+Only enabled templates are rendered (to `~/.cache/wal/<filename>` on each
+colour run); a local file of the same name overrides the built-in. An
+enabled name with no local or built-in file warns and is skipped; files
+present but not enabled are ignored. Rendering alone does nothing — your
+app config still has to include/import the rendered file from
+`~/.cache/wal/`. Disabling a template stops it updating; kwall never deletes
 cached outputs, so remove stale files from `~/.cache/wal/` yourself.
 
 ## Hook leaves
 
 v1 ships macOS leaves only. Linux leaves are planned later; until then,
-write your own leaf under `~/.config/kwall/hooks/` and list it under
-`[reload.linux]` — it reads the palette from `$KWALL_WAL_DIR/colors.sh` or
-`$KWALL_WAL_DIR/colors.json` like the leaves below.
+write your own leaf under `~/.config/kwall/hooks/` and list its name under
+`[integrations.linux]` — it reads the palette from `$KWALL_WAL_DIR/colors.sh`
+or `$KWALL_WAL_DIR/colors.json` like the leaves below.
 
 | Leaf | OS | What it does | Requires |
 |---|---|---|---|
@@ -96,8 +109,7 @@ write your own leaf under `~/.config/kwall/hooks/` and list it under
 0. Prerequisites: the Rex app installed, and `python3` available
    (`command -v python3`; on a fresh Mac run `xcode-select --install` if
    it's missing).
-1. Copy `rex.sh` to `~/.config/kwall/hooks/`, `chmod +x` it.
-2. Add `"rex"` to `[reload.darwin] hooks`.
+1. Add `"rex"` to `[integrations.darwin] enabled` (built-in — nothing to copy; copy `assets/hooks/rex.sh` into `~/.config/kwall/hooks/` + `chmod +x` only to customise it).
 3. In Rex, enable **Settings > General > Remote Control** and keep Rex running.
 4. Change wallpaper with kwall. Success is silent. If the theme file at
    `~/.config/rex/themes/kitty-wal` refreshes but Rex's palette doesn't
@@ -116,38 +128,38 @@ write your own leaf under `~/.config/kwall/hooks/` and list it under
    pgrep -x borders >/dev/null || nohup borders >/dev/null 2>&1 &
    ```
 
-1. Copy `jankyborders.sh` to `~/.config/kwall/hooks/`, `chmod +x` it.
-2. Add `"jankyborders"` to `[reload.darwin] hooks`. Order matters if you
+1. Add `"jankyborders"` to `[integrations.darwin] enabled` (built-in — nothing to copy; copy `assets/hooks/jankyborders.sh` into `~/.config/kwall/hooks/` + `chmod +x` only to customise it). Order matters if you
    combine it with other hooks: list slower/fallible leaves (e.g. `rex`)
    before it.
-3. Make sure the JankyBorders daemon is running (e.g. started from your
+2. Make sure the JankyBorders daemon is running (e.g. started from your
    shell config or a launch agent; layout lives in
    `~/.config/borders/bordersrc`). If the daemon is down the hook warns and
    skips immediately instead of hanging on the `borders` client.
-4. Colours come from `color4`/`color5`/`color0` in `$KWALL_WAL_DIR/colors.sh`.
-   Edit your copy of the leaf if you want different source colours or layout
+3. Colours come from `color4`/`color5`/`color0` in `$KWALL_WAL_DIR/colors.sh`.
+   Edit your local copy of the leaf (see step 1) if you want different source colours or layout
    options — the shipped values are: gradient top-left→bottom-right,
    `order=above`, `style=round`, `width=5.5`, `hidpi=on`.
 
 ## Templates
 
-Copyable app templates. List the exact filenames your apps include; for
-paired variants (dark/light, toml/yml) list the one your config actually
-uses. These render on any OS the file is listed for — an unused rendered
-file is harmless.
+Built-in app templates (in `assets/templates/`). Enable the integration
+named in the middle column — for paired variants (dark/light, toml/yml)
+enable the one your config actually uses. These render on any OS the
+integration is listed for — an unused rendered file is harmless. The exact
+filename also works as a direct (template-only) entry.
 
-| File | App | Notes |
-|---|---|---|
-| `colors-alacritty.toml`, `colors-alacritty.yml` | Alacritty | List whichever format your Alacritty config imports |
-| `colors-foot-dark.ini`, `colors-foot-light.ini` | foot | List the variant matching your foot theme |
-| `colors-fuzzel.ini` | Fuzzel | |
-| `colors-hyprland.conf` | Hyprland | Source it from your Hyprland config for the variables; live border changes need your own hook leaf (not shipped yet) |
-| `colors-mako` | Mako | |
-| `colors-polybar` | Polybar | |
-| `colors-rofi-dark.rasi`, `colors-rofi-light.rasi` | Rofi | List the variant your rofi config includes |
-| `colors-sway` | Sway | `include` it in your Sway config to get the `$color*` variables |
-| `colors-waybar.css` | Waybar | Import it from your Waybar stylesheet |
-| `dunstrc` | Dunst | |
+| File | Integration | App | Notes |
+|---|---|---|---|
+| `colors-alacritty.toml`, `colors-alacritty.yml` | `alacritty-toml`, `alacritty-yml` | Alacritty | Enable whichever format your Alacritty config imports |
+| `colors-foot-dark.ini`, `colors-foot-light.ini` | `foot-dark`, `foot-light` | foot | Enable the variant matching your foot theme |
+| `colors-fuzzel.ini` | `fuzzel` | Fuzzel | |
+| `colors-hyprland.conf` | `hyprland` | Hyprland | Source it from your Hyprland config for the variables; live border changes need your own hook leaf (not shipped yet) |
+| `colors-mako` | `mako` | Mako | |
+| `colors-polybar` | `polybar` | Polybar | |
+| `colors-rofi-dark.rasi`, `colors-rofi-light.rasi` | `rofi-dark`, `rofi-light` | Rofi | Enable the variant your rofi config includes |
+| `colors-sway` | `sway` | Sway | `include` it in your Sway config to get the `$color*` variables |
+| `colors-waybar.css` | `waybar` | Waybar | Import it from your Waybar stylesheet |
+| `dunstrc` | `dunst` | Dunst | |
 
 Placeholders available in these files: `{wallpaper}`, `{wallpaper_json}`,
 `{checksum}`, `{alpha}`, `{alpha_dec}`, `{alpha_hex}`, and for
@@ -216,16 +228,18 @@ app version supports include directives):
 For a future hook leaf (especially Linux ones), an integration is only
 complete when all of these are covered here:
 
-1. **Template** (if the app reads a wal file): file in `contrib/templates/`,
+1. **Template** (if the app reads a wal file): file in `assets/templates/`,
    listed in the table above.
-2. **Hook leaf** (if the app needs a live reload): file in `contrib/hooks/`
+2. **Hook leaf** (if the app needs a live reload): file in `assets/hooks/`
    with a `# kwall-hook: name=… os=… requires=…` header, palette/dependency
-   guards, and an entry in the hooks table above.
-3. **App-config snippet**: the exact lines the user adds to the app's own
+   guards, and an entry in the hooks table above. (An unintegrated local
+   leaf also works via a direct name entry — see "Enabling a hook leaf".)
+3. **Registry entry**: one bundle in `assets/integrations.go` naming the
+   template file(s) and/or hook, so a single config name enables both.
+4. **App-config snippet**: the exact lines the user adds to the app's own
    config (include/import of the rendered file, daemon/setting prerequisites).
-4. **Config entries**: template filename(s) and hook name, with the correct
-   OS section.
-5. **Verified**: wallpaper change observed to apply in the app; missing
+5. **Config entry**: the integration name, with the correct OS section.
+6. **Verified**: wallpaper change observed to apply in the app; missing
    prerequisite (daemon down, colours disabled) observed to skip cleanly.
 
 Compositor/app selection is always the user's explicit config list — leaves

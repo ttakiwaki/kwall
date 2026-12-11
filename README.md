@@ -6,11 +6,12 @@ the terminal with `fzf`, preview them live at full resolution with
 built-in palette extraction — no external colour tools required.
 
 The binary itself stays small and focused: it sets the wallpaper, extracts a
-16-colour palette, and always writes the core palette outputs. Everything
-app-specific beyond that is a plain text file **you** place in your config
-directories — hook leaves under `~/.config/kwall/hooks/` and app templates
-under `~/.config/wal/templates/` — selected explicitly in
-`~/.config/kwall/config.toml`. Kwall never auto-detects your compositor or
+16-colour palette, and always writes the core palette outputs. App-specific
+integrations (an app's colour template and/or a live-reload hook leaf) are
+**built into the binary** and selected by name in
+`~/.config/kwall/config.toml` — run `kwall hooks` to list them. A same-named
+file you place in `~/.config/kwall/hooks/` or `~/.config/wal/templates/`
+overrides the built-in copy. Kwall never auto-detects your compositor or
 desktop session: the integrations you list are the integrations that run.
 
 ## Requirements
@@ -105,6 +106,7 @@ kwall                # interactive picker
 | `kwall set <path>` | set a specific image (absolute, relative to cwd, or relative to the wallpaper dir) |
 | `kwall random` | set a random wallpaper (avoids the current one when possible) |
 | `kwall current` | print the current wallpaper path, with an inline preview in Kitty |
+| `kwall hooks` | list built-in integrations and any local override files |
 | `kwall cache [--prune]` | pre-generate thumbnails (`--prune` also removes stale cache entries) |
 | `kwall version` | print the version |
 | `kwall preview <rel-path>` | internal, called by fzf for the preview pane |
@@ -132,8 +134,8 @@ env vars > config file > defaults. `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and
 | Path | Default |
 |---|---|
 | Config file | `~/.config/kwall/config.toml` |
-| Hook leaves | `~/.config/kwall/hooks/<name>.sh` |
-| Manual templates | `~/.config/wal/templates/<filename>` |
+| Local hook overrides | `~/.config/kwall/hooks/<name>.sh` (optional; built-ins embedded) |
+| Local template overrides | `~/.config/wal/templates/<filename>` (optional; built-ins embedded) |
 | Colour cache (`wal` outputs) | `~/.cache/wal/` |
 | Thumbnail cache | `~/.cache/kwall/thumbs/` |
 | Last wallpaper | `~/.local/state/kwall/current` |
@@ -151,43 +153,35 @@ backend = "auto"
 enabled = true
 mode = "dark"          # dark | light | auto
 alpha = 100            # background opacity 0..100
+kitty_reload = true    # push palette to open Kitty windows live
 
-[templates]
-enabled = []           # base manual-template filenames
+[integrations]
+enabled = []           # base integration names (see 'kwall hooks')
 
-[templates.darwin]
-enabled = []
+[integrations.darwin]
+enabled = ["rex", "jankyborders"]
 
-[templates.linux]
-enabled = ["colors-waybar.css", "colors-sway"]
-
-[reload]
-kitty = true           # push palette to open Kitty windows live
-hooks = []             # base hook names
-
-[reload.darwin]
-hooks = ["rex", "jankyborders"]
-
-[reload.linux]
-hooks = []
+[integrations.linux]
+enabled = ["waybar", "sway"]
 
 [cache]
 thumb_size = 1000
 auto_prune = true
 ```
 
-> This populated example assumes you've already copied the listed leaves
-> (`rex`, `jankyborders`) and template files into place. For a no-warning
-> starting point, copy `contrib/config.example.toml` instead (empty lists)
-> and add names as you install each piece.
+> Built-in integrations (`rex`, `jankyborders`, `waybar`, …) need no files
+> copied anywhere — listing the name is the whole install (run
+> `kwall hooks` for the full list). For a no-warning starting point, copy
+> `contrib/config.example.toml` instead (empty lists) and add names as you
+> enable each piece.
 
-Per-OS list semantics, for both `templates.enabled` and `reload.hooks`:
+Per-OS list semantics, for `integrations.enabled`:
 
 - If the OS-specific key is **present** (even as an empty list), it fully
   overrides the base list on that OS.
 - If absent, the base list applies.
-- Unknown OS sections (e.g. `[reload.macos]`) warn at startup and are ignored
-  — sections must be spelled `darwin` or `linux`.
+- Unknown OS sections (e.g. `[integrations.macos]`) warn at startup and are
+  ignored — sections must be spelled `darwin` or `linux`.
 
 Environment variables:
 
@@ -225,17 +219,22 @@ include ~/.cache/wal/colors-kitty.conf
 
 (the file also carries `background_opacity`, controlled by `KWALL_ALPHA`).
 
-### Manual app templates
+### App templates
 
-Optional per-app templates are **not** built into the binary. Copy the files
-you want from `contrib/templates/` in this repo into
-`~/.config/wal/templates/`, then list their exact filenames under
-`[templates] enabled` (or the per-OS section). Only listed templates render:
+Per-app templates are **built into the binary** (in `assets/templates/`).
+Enable them by integration name — `waybar` renders `colors-waybar.css`,
+`foot-dark` renders `colors-foot-dark.ini`, and so on (see `kwall hooks`) —
+under `[integrations] enabled` or the per-OS section. To customise a
+template, place your edited copy at `~/.config/wal/templates/<filename>`;
+the local file wins over the built-in. You can also enable a template
+directly by its exact filename (e.g. `"colors-waybar.css"`) without its
+bundle's hook. Only enabled templates render:
 
-- listed but missing → warning once per run, skipped, everything else proceeds;
-- present but unlisted → ignored;
-- listed only for the other OS → dormant (no render, no warning);
-- unlisting stops updates but kwall never deletes cached files — remove the
+- enabled but with no local or built-in file → warning once per run, skipped,
+  everything else proceeds;
+- present but not enabled → ignored;
+- enabled only for the other OS → dormant (no render, no warning);
+- disabling stops updates but kwall never deletes cached files — remove the
   stale output from `~/.cache/wal/` yourself if you want it gone.
 
 Exact include/import lines for each app's own config are in
@@ -250,11 +249,13 @@ Template files are text with placeholders: `{wallpaper}`, `{wallpaper_json}`,
 
 ## Hooks
 
-After the wallpaper is set and colours rendered, kwall runs each leaf named
-in `reload.hooks` (resolved per-OS as above), in listed order:
+After the wallpaper is set and colours rendered, kwall runs each hook leaf
+from the enabled integrations (resolved per-OS as above), in listed order:
 
-- Leaf path: `~/.config/kwall/hooks/<name>.sh`, executed directly
-  (shebang + executable bit required).
+- Leaf resolution: `~/.config/kwall/hooks/<name>.sh` when that file exists
+  (executed directly; shebang + executable bit required), otherwise the
+  built-in leaf embedded in the binary, extracted to
+  `~/.cache/kwall/hooks/<name>.sh` and executed the same way.
 - Arguments: `$1` = wallpaper path, `$2` = cached thumbnail (only when one
   was generated).
 - Environment: `$KWALL_WALLPAPER`, `$KWALL_THUMBNAIL`, `$KWALL_OS`
@@ -267,13 +268,13 @@ in `reload.hooks` (resolved per-OS as above), in listed order:
   killed. Missing, non-executable, failing, or timed-out leaves warn by name
   and never stop later hooks or fail the wallpaper change.
 
-Ready-made macOS leaves (`rex`, `jankyborders`) live in `contrib/hooks/`;
-copy the ones you want into `~/.config/kwall/hooks/`, `chmod +x` them, and
-list them. Setup details and prerequisites for each are in
-[`contrib/README.md`](contrib/README.md). No Linux leaves ship yet — write
-your own leaf that reads `$KWALL_WAL_DIR/colors.sh` or `colors.json` and
-list it under `[reload.linux]`; which compositor hook you list is entirely
-your choice.
+Ready-made macOS leaves (`rex`, `jankyborders`) are built in — just list
+them under `[integrations.darwin]`. Setup details and prerequisites for each
+are in [`contrib/README.md`](contrib/README.md). No Linux leaves ship yet —
+write your own leaf that reads `$KWALL_WAL_DIR/colors.sh` or `colors.json`,
+drop it at `~/.config/kwall/hooks/<name>.sh` (with `chmod +x`), and list
+`<name>` under `[integrations.linux]`; which compositor hook you list is
+entirely your choice.
 
 Writing your own leaf: keep it POSIX `sh`, working-directory independent
 (use `$KWALL_WAL_DIR` and the `XDG_*` variables, not relative paths), quick
@@ -282,10 +283,12 @@ and idempotent, and redirect stdio if you background anything. Exit `0` for
 action was attempted and failed. Don't call `kwall set`/`random` from a leaf
 (that would recurse into the hook list).
 
-> **Upgrading from the old post-hook:** the single-script `post-hook.sh` /
-> `reload.post_hook` mechanism no longer exists (an old key warns and is
-> ignored). Move each command your old script ran into its own leaf under
-> `~/.config/kwall/hooks/` and list those names in `reload.hooks`.
+> **Upgrading:** the old `[templates] enabled` / `[reload] hooks` sections
+> (and the even older single-script `post-hook.sh`) no longer exist — those
+> keys warn and are ignored. Merge the names you had there into
+> `[integrations] enabled` (template filenames and hook names both work as
+> direct entries), delete any copied leaves/templates you no longer need to
+> customise, and the built-ins take over.
 
 ## Troubleshooting
 
@@ -295,14 +298,14 @@ action was attempted and failed. Don't call `kwall set`/`random` from a leaf
 | Picker previews blank, garbled, or very slow | Run inside Kitty (previews use `kitten icat`); install a thumbnailer (`sips` is built in on macOS; ImageMagick/`magick` or `ffmpeg` on Linux) and run `kwall cache`; try `KWALL_UNICODE_PLACEHOLDER=0` if previews misrender. |
 | `kwall cache` fails on Linux | No thumbnailer found — install ImageMagick or ffmpeg, or skip caching (picker falls back to full-size previews). |
 | Colours don't change in Kitty | The `include ~/.cache/wal/colors-kitty.conf` line is missing or another theme include comes *after* it; colours are disabled (`KWALL_COLORS=0` / `colors.enabled=false`); or kwall was run outside Kitty with remote control off (new windows still pick colours up via the include once you run `kwall set` once). |
-| App colours stale after unlisting a template | By design kwall never deletes `~/.cache/wal/` files — the app keeps reading the last rendered copy. Delete the cached file (and/or its include line) yourself. |
-| `hook "<name>": not found/readable … (skipped)` | Copy the leaf to `~/.config/kwall/hooks/<name>.sh` (name in config has no `.sh`), or remove the name from the list. |
-| `hook "<name>": … not executable … (skipped)` | `chmod +x ~/.config/kwall/hooks/<name>.sh`. |
+| App colours stale after disabling an integration | By design kwall never deletes `~/.cache/wal/` files — the app keeps reading the last rendered copy. Delete the cached file (and/or its include line) yourself. |
+| `integration "<name>": unknown … (skipped)` | The name matches no built-in integration and no local template/hook file. Run `kwall hooks` for built-in names, fix the typo, or remove the name. |
+| `hook "<name>": … not executable … (skipped)` | `chmod +x ~/.config/kwall/hooks/<name>.sh` (only local override leaves need this; built-ins are extracted executable). |
 | Hook skipped: palette not ready | Colours are disabled or palette rendering failed earlier in the same run — look for the `kwall: warning: colors: …` line above it. Palette-dependent leaves intentionally do nothing rather than apply stale colours. |
 | `rex` theme file refreshes but Rex palette doesn't change | Remote Control is off or no Rex client is running — enable **Settings > General > Remote Control**, keep Rex open, or import `~/.config/rex/themes/kitty-wal` manually. |
 | `jankyborders` skipped (daemon/command) | The `borders` daemon isn't running or `borders` isn't on `PATH` for the launching environment (shell profiles don't apply to GUI/cron launches). Start the daemon and ensure `which borders` succeeds in the same context you run kwall from. |
 | Config changes seem ignored | Env vars override the file (`WALLPAPER_DIR`, `KWALL_COLORS`, …); OS sections must be spelled `darwin`/`linux` (not `macos`); a GUI/cron launch may see a different `XDG_CONFIG_HOME` than your shell. |
-| Old `post-hook.sh` stopped working | Removed by design: convert each command into a leaf under `~/.config/kwall/hooks/` and list the names (see [Hooks](#hooks)). |
+| Old `[templates]`/`[reload] hooks`/`post-hook.sh` stopped working | Removed by design: merge those names into `[integrations] enabled` (see [Hooks](#hooks)); built-in leaves/templates need no local copies anymore. |
 
 ## Platform notes
 
@@ -323,10 +326,10 @@ internal/config/             env vars, XDG paths, per-OS config resolution, imag
 internal/fzf/                fzf picker spawning (folder navigation, preview hookup)
 internal/preview/            kitten icat previews + thumbnail cache
 internal/wallpaper/          wallpaper backends, state file, hook-leaf execution
-internal/colors/             palette extraction, core + manual templates, Kitty reload
-contrib/hooks/               copyable hook leaves (rex, jankyborders) — manual install
-contrib/templates/           copyable app templates — manual install
-contrib/README.md            per-integration setup checklists
+internal/colors/             palette extraction, core + integration templates, Kitty reload
+assets/                      built-in hook leaves + app templates (embedded) and the integration registry
+contrib/README.md            per-integration setup checklists (contrib/hooks|templates symlink to assets/)
+contrib/config.example.toml  starter config
 ```
 
 See `LICENSE`.

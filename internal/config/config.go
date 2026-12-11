@@ -26,23 +26,20 @@ var Extensions = map[string]bool{
 
 // ColorsConfig controls native Go palette extraction.
 type ColorsConfig struct {
-	Enabled    bool
-	Mode       string  // "dark" | "light" | "auto"
-	Saturation float64 // multiplier >= 0 (default 1.0)
-	Contrast   float64 // multiplier >= 0 (default 1.0)
-	Alpha      int     // opacity 0..100 (default 100)
+	Enabled     bool
+	Mode        string  // "dark" | "light" | "auto"
+	Saturation  float64 // multiplier >= 0 (default 1.0)
+	Contrast    float64 // multiplier >= 0 (default 1.0)
+	Alpha       int     // opacity 0..100 (default 100)
+	KittyReload bool    // push palette to open Kitty windows live (default true)
 }
 
-// TemplatesConfig lists manual template filenames (in ~/.config/wal/templates/)
-// to render into ~/.cache/wal/. Core outputs are always rendered.
-type TemplatesConfig struct {
+// IntegrationsConfig lists enabled integration names (see `kwall hooks`).
+// Each name enables a built-in bundle of template renders and/or a hook
+// leaf; a name that is not a built-in bundle resolves directly against the
+// user's template/hook files and the built-in files of the same name.
+type IntegrationsConfig struct {
 	Enabled []string
-}
-
-// ReloadConfig controls terminal reload and hook-leaf execution.
-type ReloadConfig struct {
-	Kitty bool
-	Hooks []string // hook names; leaves live in ~/.config/kwall/hooks/<name>.sh
 }
 
 // CacheConfig controls thumbnail generation and pruning.
@@ -63,10 +60,9 @@ type Config struct {
 	StateFile    string // ~/.local/state/kwall/current
 	ConfigFile   string // ~/.config/kwall/config.toml
 
-	Colors    ColorsConfig
-	Templates TemplatesConfig
-	Reload    ReloadConfig
-	Cache     CacheConfig
+	Colors       ColorsConfig
+	Integrations IntegrationsConfig
+	Cache        CacheConfig
 }
 
 // Load builds a Config from built-in defaults, optional ~/.config/kwall/config.toml,
@@ -96,16 +92,14 @@ func Load() (*Config, error) {
 		StateFile:    filepath.Join(stateDir, "current"),
 		ConfigFile:   filepath.Join(configDir, "config.toml"),
 		Colors: ColorsConfig{
-			Enabled:    true,
-			Mode:       "dark",
-			Saturation: 1.0,
-			Contrast:   1.0,
-			Alpha:      100,
+			Enabled:     true,
+			Mode:        "dark",
+			Saturation:  1.0,
+			Contrast:    1.0,
+			Alpha:       100,
+			KittyReload: true,
 		},
-		Templates: TemplatesConfig{},
-		Reload: ReloadConfig{
-			Kitty: true,
-		},
+		Integrations: IntegrationsConfig{},
 		Cache: CacheConfig{
 			ThumbSize: 1000,
 			AutoPrune: true,
@@ -135,23 +129,18 @@ const defaultConfigTOML = `# kwall config — env vars override this file; [*.da
 # backend = "auto"          # auto | plist | osascript | wallpaper | awww
 
 [colors]
-# enabled = true
-# mode    = "dark"          # dark | light | auto
-# alpha   = 100
+# enabled      = true
+# mode         = "dark"     # dark | light | auto
+# alpha        = 100
+# kitty_reload = true       # push palette to open Kitty windows live
 
-[templates]                 # manual filenames from ~/.config/wal/templates/
+[integrations]              # bundle names; run 'kwall hooks' to list built-ins
 # enabled = []
-# [templates.linux]
-# enabled = ["colors-waybar.css"]
+# [integrations.darwin]
+# enabled = ["rex", "jankyborders"]
 
-[reload]                    # kitty = built-in live reload (default true)
-# hooks = []                # leaf names in ~/.config/kwall/hooks/, in run order
-
-[reload.darwin]
-# hooks = ["rex", "jankyborders"]
-
-# [reload.linux]
-# hooks = []
+# [integrations.linux]
+# enabled = ["waybar"]
 
 [cache]
 # thumb_size = 1000
@@ -229,36 +218,39 @@ func (c *Config) loadTOML(path string) error {
 	} else if ok {
 		c.Colors.Alpha = clampInt(v, 0, 100)
 	}
+	kittyReload, kittyReloadSet, err := data.getBool("colors.kitty_reload")
+	if err != nil {
+		return err
+	}
+	if kittyReloadSet {
+		c.Colors.KittyReload = kittyReload
+	}
 
 	for _, section := range unknownOSSections(data) {
 		fmt.Fprintf(os.Stderr, "kwall: warning: config: ignoring unknown OS section %q (use darwin or linux)\n", section)
 	}
 
+	// Legacy [reload] kitty still applies when the new key is absent.
 	if v, ok, err := data.getBool("reload.kitty"); err != nil {
 		return err
 	} else if ok {
-		c.Reload.Kitty = v
+		fmt.Fprintln(os.Stderr, "kwall: warning: config: reload.kitty is deprecated (use colors.kitty_reload instead)")
+		if !kittyReloadSet {
+			c.Colors.KittyReload = v
+		}
+	}
+
+	if hasDeprecatedIntegrationKeys(data) {
+		fmt.Fprintln(os.Stderr, "kwall: warning: config: [templates] enabled and [reload] hooks are no longer supported; merge those names into [integrations] enabled (run 'kwall hooks' to list built-ins); ignoring them")
 	}
 
 	// Per-OS lists override the base list when present (even when empty);
 	// the base list is the fallback for an OS with no section of its own.
-	templates, err := resolveList(data, "templates.enabled", "templates."+runtime.GOOS+".enabled")
+	integrations, err := resolveList(data, "integrations.enabled", "integrations."+runtime.GOOS+".enabled")
 	if err != nil {
 		return err
 	}
-	c.Templates.Enabled = templates
-
-	if v, ok, err := data.getString("reload.post_hook"); err != nil {
-		return err
-	} else if ok && strings.TrimSpace(v) != "" {
-		fmt.Fprintln(os.Stderr, "kwall: warning: config: reload.post_hook is no longer supported (use reload.hooks with leaves in ~/.config/kwall/hooks/); ignoring it")
-	}
-
-	hooks, err := resolveList(data, "reload.hooks", "reload."+runtime.GOOS+".hooks")
-	if err != nil {
-		return err
-	}
-	c.Reload.Hooks = hooks
+	c.Integrations.Enabled = integrations
 
 	if v, ok, err := data.getInt("cache.thumb_size"); err != nil {
 		return err
@@ -306,15 +298,32 @@ func dedupeStrings(in []string) []string {
 	return out
 }
 
-// unknownOSSections returns sorted "templates.<os>"/"reload.<os>" section
-// names whose <os> is neither darwin nor linux, so typos like
-// [reload.macos] warn instead of being silently dormant.
+// hasDeprecatedIntegrationKeys reports whether the pre-integrations
+// [templates] enabled / [reload] hooks (and the even older reload.post_hook)
+// keys appear anywhere in the config, including per-OS sections.
+func hasDeprecatedIntegrationKeys(data tomlData) bool {
+	for key := range data {
+		if strings.HasPrefix(key, "templates.") {
+			return true
+		}
+		if strings.HasPrefix(key, "reload.") &&
+			(strings.HasSuffix(key, ".hooks") || strings.HasSuffix(key, ".post_hook")) {
+			return true
+		}
+	}
+	return false
+}
+
+// unknownOSSections returns sorted "<root>.<os>" section names whose <os>
+// is neither darwin nor linux, so typos like [integrations.macos] warn
+// instead of being silently dormant. The retired templates/reload roots
+// are included so typos there are diagnosed too.
 func unknownOSSections(data tomlData) []string {
 	seen := make(map[string]bool)
 	var out []string
 	for key := range data {
 		parts := strings.Split(key, ".")
-		if len(parts) < 3 || (parts[0] != "templates" && parts[0] != "reload") {
+		if len(parts) < 3 || (parts[0] != "integrations" && parts[0] != "templates" && parts[0] != "reload") {
 			continue
 		}
 		if parts[1] == "darwin" || parts[1] == "linux" {
@@ -351,7 +360,7 @@ func (c *Config) applyEnvOverrides() {
 		}
 	}
 	if b, ok := envBool("KWALL_RELOAD_KITTY"); ok {
-		c.Reload.Kitty = b
+		c.Colors.KittyReload = b
 	}
 	if v := strings.TrimSpace(os.Getenv("KWALL_THUMB_SIZE")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"kwall/assets"
 	"kwall/internal/fzf"
 )
 
@@ -25,6 +26,19 @@ func TestPickerRows(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("nested rows = %v, want %v", got, want)
+	}
+}
+
+func TestIntegrationDesc(t *testing.T) {
+	cases := map[string]assets.Integration{
+		"rex":    assets.Integrations["rex"],
+		"waybar": assets.Integrations["waybar"],
+	}
+	if got, want := integrationDesc(cases["rex"]), "hook rex"; got != want {
+		t.Errorf("rex desc = %q, want %q", got, want)
+	}
+	if got, want := integrationDesc(cases["waybar"]), "template colors-waybar.css"; got != want {
+		t.Errorf("waybar desc = %q, want %q", got, want)
 	}
 }
 

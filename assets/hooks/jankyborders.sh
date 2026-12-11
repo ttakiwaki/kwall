@@ -3,8 +3,9 @@
 # Sets JankyBorders colours from kwall's palette: lighter of color4/color5
 # top-left, darker bottom-right, color0 inactive.
 #
-# Copy to ~/.config/kwall/hooks/jankyborders.sh and chmod +x it, then list
-# "jankyborders" under [reload.darwin] hooks in ~/.config/kwall/config.toml.
+# Built-in leaf: enable "jankyborders" under [integrations.darwin] enabled
+# in ~/.config/kwall/config.toml. To customise, copy this file to
+# ~/.config/kwall/hooks/jankyborders.sh, chmod +x it — the local copy wins.
 # Requires the JankyBorders daemon to be running; skips quickly if it is not
 # (the borders client can otherwise block).
 

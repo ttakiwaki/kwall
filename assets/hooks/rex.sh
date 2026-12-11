@@ -12,8 +12,9 @@
 # Without it (or without a running Rex client) the theme file is still
 # refreshed, and this script warns instead of failing silently.
 #
-# Copy to ~/.config/kwall/hooks/rex.sh and chmod +x it, then list "rex"
-# under [reload.darwin] hooks in ~/.config/kwall/config.toml.
+# Built-in leaf: enable "rex" under [integrations.darwin] enabled in
+# ~/.config/kwall/config.toml. To customise, copy this file to
+# ~/.config/kwall/hooks/rex.sh, chmod +x it — the local copy wins.
 
 set -u
 

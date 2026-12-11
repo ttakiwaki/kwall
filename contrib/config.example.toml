@@ -1,7 +1,7 @@
 # kwall config — copy to ~/.config/kwall/config.toml and edit.
 # Environment variables override this file.
-# Per-OS sections ([*.darwin] / [*.linux]) override the base lists when the
-# OS-specific key is present, even when empty.
+# Per-OS sections ([integrations.darwin] / [integrations.linux]) override
+# the base list when the OS-specific key is present, even when empty.
 
 [wallpaper]
 dir = "~/Pictures/Wallpapers"
@@ -11,28 +11,21 @@ backend = "auto"
 enabled = true
 mode = "dark"
 alpha = 100
+kitty_reload = true
 
-# Manual template filenames in ~/.config/wal/templates/ (see contrib/templates/).
-[templates]
+# Enabled integrations (run 'kwall hooks' to list the built-ins). Each name
+# enables a bundle: its templates render into ~/.cache/wal/ and its hook
+# leaf, if any, runs after each wallpaper change. Built-ins need no files
+# copied anywhere; a same-named file in ~/.config/kwall/hooks/ or
+# ~/.config/wal/templates/ overrides the built-in copy.
+[integrations]
 enabled = []
 
-[templates.darwin]
-enabled = []
+[integrations.darwin]
+enabled = [] # e.g. ["rex", "jankyborders"]
 
-[templates.linux]
-enabled = []
-
-[reload]
-kitty = true
-
-# Hook leaf names in ~/.config/kwall/hooks/<name>.sh, run in listed order.
-hooks = []
-
-[reload.darwin]
-hooks = [] # e.g. ["rex", "jankyborders"] after copying leaves from contrib/hooks/
-
-[reload.linux]
-hooks = []
+[integrations.linux]
+enabled = [] # e.g. ["waybar", "hyprland"]
 
 [cache]
 thumb_size = 1000

@@ -3,6 +3,7 @@
 package wallpaper
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"kwall/assets"
 	"kwall/internal/colors"
 	"kwall/internal/config"
 )
@@ -70,25 +72,38 @@ func SetWithConfig(cfg *config.Config, abs string) error {
 	}
 }
 
+// resolvedIntegrations expands cfg's enabled names into template filenames
+// and hook leaf names, warning once per unknown name.
+func resolvedIntegrations(cfg *config.Config) assets.Resolved {
+	resolved := assets.Resolve(cfg.Integrations.Enabled,
+		filepath.Join(cfg.WalConfigDir, "templates"),
+		filepath.Join(cfg.ConfigDir, "hooks"))
+	for _, name := range resolved.Unknown {
+		fmt.Fprintf(os.Stderr, "kwall: warning: integration %q: unknown (no built-in or local template/hook by that name; skipped; run 'kwall hooks' to list built-ins)\n", name)
+	}
+	return resolved
+}
+
 // Finish saves the current wallpaper state, extracts & renders native colors
 // when enabled, and runs the configured hooks.
 func Finish(cfg *config.Config, abs, thumb string) {
 	if err := WriteCurrent(cfg, abs); err != nil {
 		fmt.Fprintf(os.Stderr, "kwall: warning: could not save state: %v\n", err)
 	}
+	resolved := resolvedIntegrations(cfg)
 	paletteReady := false
 	if cfg.Colors.Enabled {
 		img := abs
 		if thumb != "" {
 			img = thumb
 		}
-		if err := colors.Run(cfg, img, abs); err != nil {
+		if err := colors.Run(cfg, img, abs, resolved.Templates); err != nil {
 			fmt.Fprintf(os.Stderr, "kwall: warning: colors: %v\n", err)
 		} else {
 			paletteReady = true
 		}
 	}
-	RunHooks(cfg, abs, thumb, paletteReady)
+	RunHooks(cfg, resolved.Hooks, abs, thumb, paletteReady)
 }
 
 // Apply sets the wallpaper, records it as the current one, generates colors
@@ -121,26 +136,16 @@ func ReadCurrent(cfg *config.Config) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-// HasHooks reports whether any hook leaves are configured (regardless of
-// whether their files exist yet).
+// HasHooks reports whether any enabled integration resolves to a hook leaf
+// (built-in or a local file in the hooks directory).
 func HasHooks(cfg *config.Config) bool {
-	return cfg != nil && len(cfg.Reload.Hooks) > 0
-}
-
-// validHookName reports whether name is a plain leaf name: letters, digits,
-// '-' and '_' only (no path separators or traversal).
-func validHookName(name string) bool {
-	if name == "" {
+	if cfg == nil {
 		return false
 	}
-	for _, r := range name {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
-		default:
-			return false
-		}
-	}
-	return true
+	resolved := assets.Resolve(cfg.Integrations.Enabled,
+		filepath.Join(cfg.WalConfigDir, "templates"),
+		filepath.Join(cfg.ConfigDir, "hooks"))
+	return len(resolved.Hooks) > 0
 }
 
 // hookPath returns the leaf script path for a hook name:
@@ -149,34 +154,51 @@ func hookPath(cfg *config.Config, name string) string {
 	return filepath.Join(cfg.ConfigDir, "hooks", name+".sh")
 }
 
-// RunHooks runs each configured hook leaf sequentially, in listed order,
-// with the new wallpaper path as $1 ($KWALL_WALLPAPER) and the cached
-// thumbnail as $2 ($KWALL_THUMBNAIL) when non-empty. Leaves also receive
-// $KWALL_OS, $KWALL_HOOK, $KWALL_WAL_DIR, and $KWALL_PALETTE_READY
-// ("1" only when this run successfully rendered the core palette).
-// Missing, invalid, or non-executable leaves are warned about and
-// skipped; a failing or timing-out leaf does not stop later hooks.
-func RunHooks(cfg *config.Config, abs, thumb string, paletteReady bool) {
+// RunHooks runs each named hook leaf sequentially, in listed order, with
+// the new wallpaper path as $1 ($KWALL_WALLPAPER) and the cached thumbnail
+// as $2 ($KWALL_THUMBNAIL) when non-empty. Leaves also receive $KWALL_OS,
+// $KWALL_HOOK, $KWALL_WAL_DIR, and $KWALL_PALETTE_READY ("1" only when this
+// run successfully rendered the core palette). A leaf in
+// ~/.config/kwall/hooks/<name>.sh (shebang + executable bit required) takes
+// precedence; when no such file exists, the built-in leaf embedded in
+// kwall/assets is extracted to the cache directory and run instead.
+// Missing, invalid, or non-executable leaves are warned about and skipped;
+// a failing or timing-out leaf does not stop later hooks.
+func RunHooks(cfg *config.Config, hookNames []string, abs, thumb string, paletteReady bool) {
 	if cfg == nil {
 		return
 	}
-	for _, name := range cfg.Reload.Hooks {
-		if !validHookName(name) {
+	for _, name := range hookNames {
+		if !assets.ValidHookName(name) {
 			fmt.Fprintf(os.Stderr, "kwall: warning: hook %q: invalid hook name (skipped)\n", name)
 			continue
 		}
 		p := hookPath(cfg, name)
 		fi, err := os.Stat(p)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "kwall: warning: hook %q: not found/readable at %s (skipped): %v\n", name, p, err)
-			continue
-		}
-		if fi.IsDir() {
-			fmt.Fprintf(os.Stderr, "kwall: warning: hook %q: %s is a directory (skipped)\n", name, p)
-			continue
-		}
-		if fi.Mode()&0o111 == 0 {
-			fmt.Fprintf(os.Stderr, "kwall: warning: hook %q: %s exists but is not executable (chmod +x it) (skipped)\n", name, p)
+		switch {
+		case err == nil:
+			if fi.IsDir() {
+				fmt.Fprintf(os.Stderr, "kwall: warning: hook %q: %s is a directory (skipped)\n", name, p)
+				continue
+			}
+			if fi.Mode()&0o111 == 0 {
+				fmt.Fprintf(os.Stderr, "kwall: warning: hook %q: %s exists but is not executable (chmod +x it) (skipped)\n", name, p)
+				continue
+			}
+		case errors.Is(err, os.ErrNotExist):
+			script, ok := assets.HookScript(name)
+			if !ok {
+				fmt.Fprintf(os.Stderr, "kwall: warning: hook %q: not found at %s and no built-in copy (skipped)\n", name, p)
+				continue
+			}
+			extracted, err := materializeBuiltinHook(cfg, name, script)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "kwall: warning: hook %q: could not extract built-in leaf (skipped): %v\n", name, err)
+				continue
+			}
+			p = extracted
+		default:
+			fmt.Fprintf(os.Stderr, "kwall: warning: hook %q: not readable at %s (skipped): %v\n", name, p, err)
 			continue
 		}
 		if err := runHookLeaf(cfg, name, p, abs, thumb, paletteReady); err != nil {
@@ -188,6 +210,43 @@ func RunHooks(cfg *config.Config, abs, thumb string, paletteReady bool) {
 			continue
 		}
 	}
+}
+
+// materializeBuiltinHook writes a built-in leaf to the kwall cache hooks
+// directory (~/.cache/kwall/hooks/<name>.sh) and returns its path. The file
+// is (re)written only when its contents differ from the embedded copy, so
+// an upgraded binary refreshes stale extractions. Executing a real file —
+// rather than piping the script to `sh` — keeps $0 meaningful and leaves
+// heredocs inside the leaf working.
+func materializeBuiltinHook(cfg *config.Config, name string, script []byte) (string, error) {
+	base, dirName := cfg.CacheDir, "hooks"
+	if base == "" {
+		// Hand-built configs (tests) may lack CacheDir.
+		base, dirName = cfg.ConfigDir, ".builtin-hooks"
+	}
+	if base == "" {
+		base, dirName = os.TempDir(), "kwall-builtin-hooks"
+	}
+	dir := filepath.Join(base, dirName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	dest := filepath.Join(dir, name+".sh")
+	if existing, err := os.ReadFile(dest); err == nil && bytes.Equal(existing, script) {
+		if fi, err := os.Stat(dest); err == nil && fi.Mode()&0o111 != 0 {
+			return dest, nil
+		}
+	}
+	tmp := fmt.Sprintf("%s.tmp-%d", dest, os.Getpid())
+	if err := os.WriteFile(tmp, script, 0o755); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return dest, nil
 }
 
 func runHookLeaf(cfg *config.Config, name, path, abs, thumb string, paletteReady bool) error {
