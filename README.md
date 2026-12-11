@@ -152,6 +152,8 @@ backend = "auto"
 [colors]
 enabled = true
 mode = "dark"          # dark | light | auto
+saturation = 1.0       # colour saturation multiplier (>= 0)
+contrast = 1.0         # contrast multiplier (>= 0)
 alpha = 100            # background opacity 0..100
 kitty_reload = true    # push palette to open Kitty windows live
 
@@ -258,12 +260,13 @@ from the enabled integrations (resolved per-OS as above), in listed order:
   `~/.cache/kwall/hooks/<name>.sh` and executed the same way.
 - Arguments: `$1` = wallpaper path, `$2` = cached thumbnail (only when one
   was generated).
-- Environment: `$KWALL_WALLPAPER`, `$KWALL_THUMBNAIL`, `$KWALL_OS`
-  (`darwin`/`linux`), `$KWALL_HOOK`, `$KWALL_WAL_DIR` (the wal cache dir),
-  and `$KWALL_PALETTE_READY` — `1` only when this run successfully rendered
-  the core palette. Palette-dependent leaves should check it and skip
-  cleanly (exit 0 with a note) when it is `0`, rather than applying stale
-  colours.
+- Environment: `$KWALL_WALLPAPER`, `$KWALL_OS` (`darwin`/`linux`),
+  `$KWALL_HOOK`, `$KWALL_WAL_DIR` (the wal cache dir), and
+  `$KWALL_PALETTE_READY` — `1` only when this run successfully rendered
+  the core palette. `$KWALL_THUMBNAIL` is set only when a thumbnail was
+  generated (the same condition as `$2`). Palette-dependent leaves should
+  check it and skip cleanly (exit 0 with a note) when it is `0`, rather
+  than applying stale colours.
 - Each leaf gets a 15-second timeout; on expiry its whole process group is
   killed. Missing, non-executable, failing, or timed-out leaves warn by name
   and never stop later hooks or fail the wallpaper change.
@@ -297,7 +300,7 @@ action was attempted and failed. Don't call `kwall set`/`random` from a leaf
 | `no images found` / wallpaper directory does not exist | The directory doesn't exist or is empty, or an env var (`WALLPAPER_DIR`) points elsewhere and overrides `wallpaper.dir` — env wins. Create/populate the dir kwall actually sees (`kwall current` prints the *file* it resolved). |
 | Picker previews blank, garbled, or very slow | Run inside Kitty (previews use `kitten icat`); install a thumbnailer (`sips` is built in on macOS; ImageMagick/`magick` or `ffmpeg` on Linux) and run `kwall cache`; try `KWALL_UNICODE_PLACEHOLDER=0` if previews misrender. |
 | `kwall cache` fails on Linux | No thumbnailer found — install ImageMagick or ffmpeg, or skip caching (picker falls back to full-size previews). |
-| Colours don't change in Kitty | The `include ~/.cache/wal/colors-kitty.conf` line is missing or another theme include comes *after* it; colours are disabled (`KWALL_COLORS=0` / `colors.enabled=false`); or kwall was run outside Kitty with remote control off (new windows still pick colours up via the include once you run `kwall set` once). |
+| Colours don't change in Kitty | The `include ~/.cache/wal/colors-kitty.conf` line is missing or another theme include comes *after* it; colours are disabled (`KWALL_COLORS=0` / `colors.enabled=false`); live push is disabled (`colors.kitty_reload=false` / `KWALL_RELOAD_KITTY=0` — new windows still pick colours up via the include); or kwall was run outside Kitty with remote control off (new windows still pick colours up via the include once you run `kwall set` once). |
 | App colours stale after disabling an integration | By design kwall never deletes `~/.cache/wal/` files — the app keeps reading the last rendered copy. Delete the cached file (and/or its include line) yourself. |
 | `integration "<name>": unknown … (skipped)` | The name matches no built-in integration and no local template/hook file. Run `kwall hooks` for built-in names, fix the typo, or remove the name. |
 | `hook "<name>": … not executable … (skipped)` | `chmod +x ~/.config/kwall/hooks/<name>.sh` (only local override leaves need this; built-ins are extracted executable). |

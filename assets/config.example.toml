@@ -10,6 +10,8 @@ backend = "auto"
 [colors]
 enabled = true
 mode = "dark"
+saturation = 1.0
+contrast = 1.0
 alpha = 100
 kitty_reload = true
 
