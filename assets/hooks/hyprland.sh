@@ -10,6 +10,8 @@
 # in ~/.config/kwall/config.toml, and source the rendered file near
 # the top of hyprland.conf:
 #   source = ~/.cache/wal/colors-hyprland.conf
+# Lua configs (hyprland.lua): enable "hyprland-lua" instead — it
+# renders kwall-hypr.lua for dofile() and runs this same leaf.
 # To customise, copy this file to ~/.config/kwall/hooks/hyprland.sh,
 # chmod +x it — the local copy wins.
 

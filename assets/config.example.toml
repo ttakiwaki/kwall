@@ -27,7 +27,7 @@ enabled = []
 enabled = [] # e.g. ["rex", "jankyborders"]
 
 [integrations.linux]
-enabled = [] # e.g. ["waybar", "hyprland"]
+enabled = [] # e.g. ["waybar", "hyprland"] (Lua configs: "hyprland-lua" instead of "hyprland")
 
 [cache]
 thumb_size = 1000
