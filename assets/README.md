@@ -528,6 +528,51 @@ Template rendering semantics:
   `~/.cache/wal/` yourself.
 - Listed only for the other OS → dormant (no render, no warning).
 
+### No built-in integration? Use the core outputs directly
+
+If `kwall hooks` has no bundle for an app, don't stop there — and
+don't invent a template. The core outputs above are always written
+(whenever colours are enabled) and most apps can consume one of them
+directly from their own config. Pick by how the app's config works:
+
+- **Shell-script configs** (a bash/zsh rc or launcher that builds the
+  app's settings at startup): `source ~/.cache/wal/colors.sh` and use
+  `$background`, `$foreground`, `$cursor`, `$color0`…`$color15`.
+  Values are `#rrggbb`; convert to the app's expected format at the
+  use site (e.g. ARGB `0xff${color4#\#}` for SketchyBar-style
+  `color=` arguments).
+- **Apps that read structured data:** parse `colors.json`
+  (`special.background`/`foreground`/`cursor`, `colors.color0`…,
+  plus `alpha`, `checksum`, `wallpaper`) — e.g. `jq`, Python, or an
+  in-app JSON reader.
+- **Apps that watch a file:** point the watcher at `colors.json` or
+  the plain `colors` file (16 `#rrggbb` lines, index = colour slot)
+  and re-read on change — see the Quickshell pattern above.
+- **Terminals:** `include ~/.cache/wal/colors-kitty.conf` (Kitty), or
+  emit `sequences` (OSC) into the tty.
+
+Then handle the "re-read" half explicitly, whichever the app offers:
+
+1. **Built-in watcher** (the app notices the file change itself —
+   Quickshell `FileView`, per-event plugin scripts that re-source
+   `colors.sh` each run): nothing else needed.
+2. **Reload command/IPC** (e.g. `--reload`, `appctl reload`): write a
+   small *local* leaf at `~/.config/kwall/hooks/<name>.sh`
+   (`chmod +x`, palette-ready guard, exit 0 when the app/command is
+   absent) that runs it, and list `<name>` under
+   `[integrations.*] enabled`. No kwall code change required.
+3. **Next launch only:** if the app has no watcher or reload path,
+   reading a core output at startup is still correct — colours apply
+   next time it starts. Document that limitation rather than faking
+   a live update (never restart/kill the app from a leaf to force one).
+
+Never edit files in `~/.cache/wal/` (overwritten atomically on every
+change, and stale copies are never pruned). If none of the core
+formats fit, *then* add a template under `~/.config/wal/templates/`
+(a local file overrides a built-in of the same name), enable its
+filename, and follow "Adding a new integration" above to upstream it
+as a bundle.
+
 ## Hook leaf contract
 
 After the wallpaper is set and colours rendered, kwall runs each hook
