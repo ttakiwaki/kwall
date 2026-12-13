@@ -19,7 +19,7 @@ import (
 // integration; a same-named file in ~/.config/wal/templates/ overrides
 // the built-in copy.
 //
-//go:embed templates/colors.sh templates/colors.json templates/colors-kitty.conf
+//go:embed templates/colors.sh templates/colors.json templates/colors-kitty.conf templates/colors
 var embeddedTemplates embed.FS
 
 var tmpSeq atomic.Uint64
@@ -28,6 +28,7 @@ var coreTemplates = []string{
 	"colors.sh",
 	"colors.json",
 	"colors-kitty.conf",
+	"colors",
 }
 
 // reservedTemplateNames are core output filenames a manual template must
@@ -36,6 +37,7 @@ var reservedTemplateNames = map[string]bool{
 	"colors.sh":         true,
 	"colors.json":       true,
 	"colors-kitty.conf": true,
+	"colors":            true,
 	"sequences":         true,
 }
 

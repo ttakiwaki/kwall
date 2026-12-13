@@ -2,6 +2,7 @@ package wallpaper
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -146,5 +147,137 @@ func TestRunHooksBuiltinFallback(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "hooks", "jankyborders.sh")); !os.IsNotExist(err) {
 		t.Errorf("fallback must not write into the user hooks dir (err=%v)", err)
+	}
+}
+
+// stubBin installs an executable stub script in a private PATH entry and
+// returns its log file. The stub records its argv, one line per call.
+func stubBin(t *testing.T, name, body string) (binDir, logFile string) {
+	t.Helper()
+	binDir = t.TempDir()
+	logFile = filepath.Join(t.TempDir(), "log")
+	script := "#!/bin/sh\necho \"$@\" >> \"" + logFile + "\"\n" + body
+	if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binDir, logFile
+}
+
+func readStubLog(t *testing.T, logFile string) string {
+	t.Helper()
+	b, err := os.ReadFile(logFile)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ""
+		}
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// runBuiltinLeafAt extracts a built-in leaf and runs it directly,
+// returning its exit code. PATH is whatever the test set via t.Setenv.
+func runBuiltinLeafAt(t *testing.T, cfg *config.Config, name, paletteReady string) int {
+	t.Helper()
+	script, ok := assets.HookScript(name)
+	if !ok {
+		t.Fatalf("no built-in leaf %q", name)
+	}
+	path, err := materializeBuiltinHook(cfg, name, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(path, "/x.jpg")
+	cmd.Env = append(os.Environ(),
+		"KWALL_PALETTE_READY="+paletteReady,
+		"KWALL_WALLPAPER=/x.jpg",
+		"KWALL_WAL_DIR="+cfg.WalCacheDir,
+	)
+	cmd.Stdout = os.Stderr
+	cmd.Stderr = os.Stderr
+	_ = cmd.Run()
+	return cmd.ProcessState.ExitCode()
+}
+
+func TestHyprlandLeaf(t *testing.T) {
+	binDir, logFile := stubBin(t, "hyprctl", "exit 0\n")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := hookCfg(t.TempDir(), []string{"hyprland"})
+
+	// Palette not ready: stub must not be invoked, exit 0.
+	if code := runBuiltinLeafAt(t, cfg, "hyprland", "0"); code != 0 {
+		t.Errorf("palette-not-ready exit = %d, want 0", code)
+	}
+	if got := readStubLog(t, logFile); got != "" {
+		t.Errorf("hyprctl invoked despite palette-not-ready: %q", got)
+	}
+
+	// Palette ready: reload invoked exactly once.
+	if code := runBuiltinLeafAt(t, cfg, "hyprland", "1"); code != 0 {
+		t.Errorf("reload exit = %d, want 0", code)
+	}
+	if got := readStubLog(t, logFile); got != "reload" {
+		t.Errorf("hyprctl log = %q, want %q", got, "reload")
+	}
+
+	// hyprctl missing entirely: skip cleanly.
+	t.Setenv("PATH", t.TempDir())
+	if code := runBuiltinLeafAt(t, cfg, "hyprland", "1"); code != 0 {
+		t.Errorf("missing hyprctl exit = %d, want 0", code)
+	}
+}
+
+func TestHyprlandLeafReloadFailsWithoutDaemonSkips(t *testing.T) {
+	binDir, logFile := stubBin(t, "hyprctl", "exit 3\n")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := hookCfg(t.TempDir(), []string{"hyprland"})
+
+	// No Hyprland process on this machine: a failing hyprctl means
+	// kwall ran outside the session — skip 0, not a hard failure.
+	// (If a test machine ever runs Hyprland, this asserts the inverse.)
+	if exec.Command("pgrep", "-x", "Hyprland").Run() == nil {
+		t.Skip("Hyprland is running on this machine")
+	}
+	if code := runBuiltinLeafAt(t, cfg, "hyprland", "1"); code != 0 {
+		t.Errorf("failed reload without daemon exit = %d, want 0", code)
+	}
+	if got := readStubLog(t, logFile); got != "reload" {
+		t.Errorf("hyprctl log = %q, want %q", got, "reload")
+	}
+}
+
+func TestDunstLeaf(t *testing.T) {
+	binDir, logFile := stubBin(t, "dunstctl", "exit 0\n")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := hookCfg(t.TempDir(), []string{"dunst"})
+
+	if code := runBuiltinLeafAt(t, cfg, "dunst", "0"); code != 0 {
+		t.Errorf("palette-not-ready exit = %d, want 0", code)
+	}
+	if got := readStubLog(t, logFile); got != "" {
+		t.Errorf("dunstctl invoked despite palette-not-ready: %q", got)
+	}
+
+	if code := runBuiltinLeafAt(t, cfg, "dunst", "1"); code != 0 {
+		t.Errorf("reload exit = %d, want 0", code)
+	}
+	if got := readStubLog(t, logFile); got != "reload" {
+		t.Errorf("dunstctl log = %q, want %q", got, "reload")
+	}
+
+	// dunstctl missing or reload failing (old dunst, daemon down):
+	// rendered file is already in place, so the leaf still exits 0.
+	t.Setenv("PATH", t.TempDir())
+	if code := runBuiltinLeafAt(t, cfg, "dunst", "1"); code != 0 {
+		t.Errorf("missing dunstctl exit = %d, want 0", code)
+	}
+}
+
+func TestDunstLeafReloadFailureStillExitsZero(t *testing.T) {
+	binDir, _ := stubBin(t, "dunstctl", "exit 1\n")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := hookCfg(t.TempDir(), []string{"dunst"})
+	if code := runBuiltinLeafAt(t, cfg, "dunst", "1"); code != 0 {
+		t.Errorf("failed reload exit = %d, want 0 (rendered file applies at next start)", code)
 	}
 }

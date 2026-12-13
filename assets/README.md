@@ -116,15 +116,20 @@ cached outputs, so remove stale files from `~/.cache/wal/` yourself.
 
 ## Hook leaves
 
-v1 ships macOS leaves only. Linux leaves are planned later; until then,
-write your own leaf under `~/.config/kwall/hooks/` and list its name under
-`[integrations.linux]` — it reads the palette from `$KWALL_WAL_DIR/colors.sh`
-or `$KWALL_WAL_DIR/colors.json` like the leaves below.
+macOS ships `rex` and `jankyborders`; Linux ships reload leaves for
+Hyprland and Dunst. The remaining Linux apps that need a live reload
+(Waybar, Sway, Mako) are template-only bundles for now — write your own
+leaf under `~/.config/kwall/hooks/` and list its name under
+`[integrations.linux]`, or wait for them to ship. A leaf reads the
+palette from `$KWALL_WAL_DIR/colors.sh`, `colors.json`, or the plain
+`colors` file like the leaves below.
 
 | Leaf | OS | What it does | Requires |
 |---|---|---|---|
 | `rex.sh` | macOS | Converts the kwall palette to a Ghostty theme (`kitty-wal`) and imports it into Rex | Rex app; `python3`; Rex **Remote Control** enabled for automatic import |
 | `jankyborders.sh` | macOS | Recolours JankyBorders: gradient from `color4`/`color5` (light→dark), `color0` inactive, `order=above`, rounded, width 5.5 | `borders` on PATH with its daemon running |
+| `hyprland.sh` | Linux | Runs `hyprctl reload` so variables sourced from the rendered `colors-hyprland.conf` take effect live | `hyprctl` on PATH; `source = ~/.cache/wal/colors-hyprland.conf` in `hyprland.conf` |
+| `dunst.sh` | Linux | Runs `dunstctl reload` so notification colours take effect live; degrades to exit-0-with-warning when `dunstctl` is missing/failing (rendered file applies at next start) | `dunstctl` on PATH; drop-in symlink (see Dunst below) |
 
 ### rex
 
@@ -162,6 +167,42 @@ or `$KWALL_WAL_DIR/colors.json` like the leaves below.
    options — the shipped values are: gradient top-left→bottom-right,
    `order=above`, `style=round`, `width=5.5`, `hidpi=on`.
 
+### hyprland
+
+0. Prerequisites: Hyprland running, `hyprctl` on your `PATH` in the
+   environment kwall is launched from.
+1. Add `"hyprland"` to `[integrations.linux] enabled` (built-in).
+   This renders `colors-hyprland.conf` and runs the reload leaf.
+2. Near the top of `hyprland.conf` (hyprlang configs only), add
+   `source = ~/.cache/wal/colors-hyprland.conf` so your variables
+   (`$color0`…, `general { col.active_border = $color4 }`, …) read the
+   rendered file.
+3. Change wallpaper with kwall. Success is silent. If the leaf warns
+   "skipped (Hyprland not running)", kwall was launched outside the
+   Hyprland session — the rendered file still applies at next login.
+
+### dunst
+
+0. Prerequisites: dunst running, `dunstctl` on your `PATH` (the
+   `reload` subcommand needs a reasonably modern dunst).
+1. Add `"dunst"` to `[integrations.linux] enabled` (built-in).
+2. Point dunst at the rendered file with a drop-in symlink — dunst
+   reads `dunstrc.d/*.conf` drop-ins on top of `~/.config/dunst/dunstrc`:
+
+   ```sh
+   mkdir -p ~/.config/dunst/dunstrc.d
+   ln -s ~/.cache/wal/dunstrc ~/.config/dunst/dunstrc.d/99-kwall.conf
+   ```
+
+   Note: do **not** `include` the rendered file from your `dunstrc` —
+   the shipped `dunstrc` template is a set of `[urgency_*]` sections,
+   meant to be loaded as a drop-in like this.
+3. Change wallpaper with kwall. The leaf runs `dunstctl reload`;
+   success is silent. If `dunstctl` is missing or the reload fails,
+   the leaf warns but exits 0 — the rendered colours apply at next
+   dunst start. (Never signal dunst to reload: `SIGUSR1`/`SIGUSR2`
+   toggle its paused state.)
+
 ## Templates
 
 Built-in app templates (in `assets/templates/`). Enable the integration
@@ -175,7 +216,7 @@ filename also works as a direct (template-only) entry.
 | `colors-alacritty.toml`, `colors-alacritty.yml` | `alacritty-toml`, `alacritty-yml` | Alacritty | Enable whichever format your Alacritty config imports |
 | `colors-foot-dark.ini`, `colors-foot-light.ini` | `foot-dark`, `foot-light` | foot | Enable the variant matching your foot theme |
 | `colors-fuzzel.ini` | `fuzzel` | Fuzzel | |
-| `colors-hyprland.conf` | `hyprland` | Hyprland | Source it from your Hyprland config for the variables; live border changes need your own hook leaf (not shipped yet) |
+| `colors-hyprland.conf` | `hyprland` | Hyprland | Source it from your Hyprland config for the variables; the bundle's leaf runs `hyprctl reload` for live effect |
 | `colors-mako` | `mako` | Mako | |
 | `colors-polybar` | `polybar` | Polybar | |
 | `colors-rofi-dark.rasi`, `colors-rofi-light.rasi` | `rofi-dark`, `rofi-light` | Rofi | Enable the variant your rofi config includes |
@@ -240,10 +281,46 @@ app version supports include directives):
   ```css
   @import "/home/you/.cache/wal/colors-waybar.css";
   ```
-- **Dunst** (in `dunstrc`):
-  ```ini
-  include = ~/.cache/wal/dunstrc
+- **Dunst**: symlink the rendered file in as a drop-in (see the
+  `dunst` leaf section above for why not `include`):
+  ```sh
+  mkdir -p ~/.config/dunst/dunstrc.d
+  ln -s ~/.cache/wal/dunstrc ~/.config/dunst/dunstrc.d/99-kwall.conf
   ```
+
+### Quickshell (no hook needed)
+
+Quickshell needs neither a template nor a leaf: watch kwall's core
+`colors.json` (always written) with a `FileView` and re-read it on
+change. The plain core `colors` file (16 hex lines, `color0`…`color15`)
+also works if you prefer line indices:
+
+```qml
+import Quickshell
+import Quickshell.Io
+
+ShellRoot {
+    FileView {
+        id: walFile
+        path: Quickshell.env("HOME") + "/.cache/wal/colors"
+        watchChanges: true
+        onFileChanged: reload()
+    }
+
+    property var walColors: {
+        let raw = walFile.text();
+        if (!raw) return [];
+        return raw.trim().split("\n");
+    }
+    property color cBg:     walColors.length > 0 ? walColors[0] : "#121212"
+    property color cAccent: walColors.length > 4 ? walColors[4] : "#FFFFFF"
+}
+```
+
+There is deliberately no `quickshell` integration bundle: the watcher
+lives in the user's own config, and an empty bundle in `kwall hooks`
+would imply kwall does something it doesn't. Verify live reload by
+changing the wallpaper twice — kwall rewrites outputs atomically.
 
 ## Adding a new integration (checklist)
 
@@ -352,6 +429,9 @@ pure Go and always writes the core outputs to `~/.cache/wal/`:
   controlled by `KWALL_ALPHA`), also pushed live to open windows when
   launched inside Kitty with `allow_remote_control yes` and
   `kitty_reload` enabled
+- `colors` — plain pywal-style file: 16 lines (`color0`…`color15`), one
+  `#rrggbb` hex per line, for line-index consumers (e.g. Quickshell
+  `FileView` snippets written against pywal)
 - `sequences` — pywal-compatible OSC escape sequences
 
 For new Kitty windows to start with palette colours, add below your
@@ -367,8 +447,8 @@ Template rendering semantics:
   the same filename; direct exact-filename entries render template-only
   (no bundle hook).
 - Reserved core names (`colors.sh`, `colors.json`, `colors-kitty.conf`,
-  `sequences`) are refused with a warning — a manual template must never
-  overwrite a core output.
+  `colors`, `sequences`) are refused with a warning — a manual template
+  must never overwrite a core output.
 - A rendered file still containing a placeholder (usually a typo such
   as `{color1.strp}`) is skipped with a warning. Placeholder catalogue:
   see "Templates" above.

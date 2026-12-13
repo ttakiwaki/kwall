@@ -91,8 +91,9 @@ Useful env vars: `WALLPAPER_DIR`, `KWALL_BACKEND`, `KWALL_COLORS=0`,
 ## Colours and integrations
 
 Every wallpaper change writes the core palette to `~/.cache/wal/`
-(`colors.sh`, `colors.json`, `colors-kitty.conf`, `sequences`). For new
-Kitty windows to start with those colours, add this to `kitty.conf`:
+(`colors.sh`, `colors.json`, `colors-kitty.conf`, `colors`, `sequences`).
+For new Kitty windows to start with those colours, add this to
+`kitty.conf`:
 
 ```conf
 include ~/.cache/wal/colors-kitty.conf

@@ -138,6 +138,7 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 		"colors.sh",
 		"colors.json",
 		"colors-kitty.conf",
+		"colors",
 		"sequences",
 		"custom.conf",
 	}
@@ -180,6 +181,21 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 	s := string(customOut)
 	if !strings.Contains(s, "hex=#") || !strings.Contains(s, "rgba=") || !strings.Contains(s, ",0.85") || !strings.Contains(s, "/d9") {
 		t.Errorf("unexpected custom template output:\n%s", s)
+	}
+
+	// The plain core output is pywal's format exactly: 16 hex lines.
+	plain, err := os.ReadFile(filepath.Join(walCache, "colors"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(plain)), "\n")
+	if len(lines) != 16 {
+		t.Fatalf("plain colors has %d lines, want 16:\n%s", len(lines), plain)
+	}
+	for i, line := range lines {
+		if line != p.Colors[i].Hex() {
+			t.Errorf("plain colors line %d = %q, want %q", i, line, p.Colors[i].Hex())
+		}
 	}
 }
 
