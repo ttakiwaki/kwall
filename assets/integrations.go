@@ -26,6 +26,7 @@ var Integrations = map[string]Integration{
 	"waybar":         {Templates: []string{"colors-waybar.css"}, OS: "linux"},
 	"sway":           {Templates: []string{"colors-sway"}, OS: "linux"},
 	"hyprland":       {Templates: []string{"colors-hyprland.conf"}, Hook: "hyprland", OS: "linux"},
+	"hyprland-lua":   {Templates: []string{"kwall-hypr.lua"}, Hook: "hyprland", OS: "linux"},
 	"mako":           {Templates: []string{"colors-mako"}, OS: "linux"},
 	"dunst":          {Templates: []string{"dunstrc"}, Hook: "dunst", OS: "linux"},
 	"polybar":        {Templates: []string{"colors-polybar"}, OS: "linux"},

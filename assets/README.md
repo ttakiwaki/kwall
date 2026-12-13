@@ -181,6 +181,32 @@ palette from `$KWALL_WAL_DIR/colors.sh`, `colors.json`, or the plain
    "skipped (Hyprland not running)", kwall was launched outside the
    Hyprland session — the rendered file still applies at next login.
 
+   **Lua users (`hyprland.lua`):** hyprlang `source=` and `$variables`
+   don't exist there. Enable `hyprland-lua` instead — it renders
+   `kwall-hypr.lua` (a `{ active = {...}, inactive = ... }` table) to
+   `~/.cache/wal/` and runs the same reload leaf; `hyprctl reload`
+   re-executes your Lua config, which re-reads the fresh file. Merge
+   the border colours into your existing `hl.config` call:
+
+   ```lua
+   local ok, wal = pcall(dofile, os.getenv("HOME") .. "/.cache/wal/kwall-hypr.lua")
+   local active   = ok and wal.active   or { "rgba(157, 206, 223, 1)", "rgba(35, 95, 168, 1)" }
+   local inactive = ok and wal.inactive or "rgba(595959aa)"
+
+   hl.config({
+       general = {
+           col = {
+               active_border   = { colors = active, angle = 45 },
+               inactive_border = inactive,
+           },
+       },
+   })
+   ```
+
+   The shipped template maps the gradient to `color4`/`color5` and
+   inactive to `color0`; override it via
+   `~/.config/wal/templates/kwall-hypr.lua` to pick other slots.
+
 ### dunst
 
 0. Prerequisites: dunst running, `dunstctl` on your `PATH` (the
@@ -216,7 +242,8 @@ filename also works as a direct (template-only) entry.
 | `colors-alacritty.toml`, `colors-alacritty.yml` | `alacritty-toml`, `alacritty-yml` | Alacritty | Enable whichever format your Alacritty config imports |
 | `colors-foot-dark.ini`, `colors-foot-light.ini` | `foot-dark`, `foot-light` | foot | Enable the variant matching your foot theme |
 | `colors-fuzzel.ini` | `fuzzel` | Fuzzel | |
-| `colors-hyprland.conf` | `hyprland` | Hyprland | Source it from your Hyprland config for the variables; the bundle's leaf runs `hyprctl reload` for live effect |
+| `colors-hyprland.conf` | `hyprland` | Hyprland (hyprlang) | Source it from your Hyprland config for the variables; the bundle's leaf runs `hyprctl reload` for live effect |
+| `kwall-hypr.lua` | `hyprland-lua` | Hyprland (Lua) | Rendered Lua table `{ active = {...}, inactive = ... }` for `dofile` from `hyprland.lua`; same reload leaf as `hyprland` |
 | `colors-mako` | `mako` | Mako | |
 | `colors-polybar` | `polybar` | Polybar | |
 | `colors-rofi-dark.rasi`, `colors-rofi-light.rasi` | `rofi-dark`, `rofi-light` | Rofi | Enable the variant your rofi config includes |
@@ -252,10 +279,13 @@ app version supports include directives):
   include=~/.cache/wal/colors-fuzzel.ini
   ```
 - **Hyprland** (`hyprland.conf`, before any use of the `$color*` variables;
-  hyprlang configs only — Lua configs need their own conversion):
+  hyprlang configs only):
   ```conf
   source = ~/.cache/wal/colors-hyprland.conf
   ```
+  **Hyprland Lua** (`hyprland.lua`): enable `hyprland-lua` and `dofile`
+  the rendered table as above (see the `hyprland` leaf section) —
+  `~/.cache/wal/kwall-hypr.lua`.
 - **Mako** (`~/.config/mako/config`, top of file):
   ```ini
   include=~/.cache/wal/colors-mako
