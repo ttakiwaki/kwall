@@ -117,9 +117,9 @@ cached outputs, so remove stale files from `~/.cache/wal/` yourself.
 ## Hook leaves
 
 macOS ships `rex` and `jankyborders`; Linux ships reload leaves for
-Hyprland and Dunst. The remaining Linux apps that need a live reload
-(Waybar, Sway, Mako) are template-only bundles for now — write your own
-leaf under `~/.config/kwall/hooks/` and list its name under
+Hyprland, Sway, and Dunst. The remaining Linux apps that need a live
+reload (Waybar, Mako) are template-only bundles for now — write your
+own leaf under `~/.config/kwall/hooks/` and list its name under
 `[integrations.linux]`, or wait for them to ship. A leaf reads the
 palette from `$KWALL_WAL_DIR/colors.sh`, `colors.json`, or the plain
 `colors` file like the leaves below.
@@ -128,7 +128,8 @@ palette from `$KWALL_WAL_DIR/colors.sh`, `colors.json`, or the plain
 |---|---|---|---|
 | `rex.sh` | macOS | Converts the kwall palette to a Ghostty theme (`kitty-wal`) and imports it into Rex | Rex app; `python3`; Rex **Remote Control** enabled for automatic import |
 | `jankyborders.sh` | macOS | Recolours JankyBorders: gradient from `color4`/`color5` (light→dark), `color0` inactive, `order=above`, rounded, width 5.5 | `borders` on PATH with its daemon running |
-| `hyprland.sh` | Linux | Runs `hyprctl reload` so variables sourced from the rendered `colors-hyprland.conf` take effect live | `hyprctl` on PATH; `source = ~/.cache/wal/colors-hyprland.conf` in `hyprland.conf` |
+| `hyprland.sh` | Linux | Runs `hyprctl reload` so variables sourced from the rendered `colors-hyprland.conf` (or `kwall-hypr.lua` via `dofile`) take effect live | `hyprctl` on PATH; `source = ~/.cache/wal/colors-hyprland.conf` in `hyprland.conf`, or the Lua `dofile` snippet |
+| `sway.sh` | Linux | Runs `swaymsg reload` so variables included from the rendered `colors-sway` take effect live | `swaymsg` on PATH; `include ~/.cache/wal/colors-sway` near the top of the Sway config |
 | `dunst.sh` | Linux | Runs `dunstctl reload` so notification colours take effect live; degrades to exit-0-with-warning when `dunstctl` is missing/failing (rendered file applies at next start) | `dunstctl` on PATH; drop-in symlink (see Dunst below) |
 
 ### rex
@@ -207,6 +208,23 @@ palette from `$KWALL_WAL_DIR/colors.sh`, `colors.json`, or the plain
    inactive to `color0`; override it via
    `~/.config/wal/templates/kwall-hypr.lua` to pick other slots.
 
+### sway
+
+0. Prerequisites: Sway running, `swaymsg` on your `PATH` in the
+   environment kwall is launched from (i.e. `SWAYSOCK` reachable).
+1. Add `"sway"` to `[integrations.linux] enabled` (built-in).
+   This renders `colors-sway` and runs the reload leaf.
+2. Near the top of your Sway config (so the `$color*` variables are
+   set before any use):
+
+   ```
+   include ~/.cache/wal/colors-sway
+   ```
+
+3. Change wallpaper with kwall. Success is silent. If the leaf warns
+   "skipped (Sway not running)", kwall was launched outside the Sway
+   session — the rendered file still applies at next login.
+
 ### dunst
 
 0. Prerequisites: dunst running, `dunstctl` on your `PATH` (the
@@ -247,7 +265,7 @@ filename also works as a direct (template-only) entry.
 | `colors-mako` | `mako` | Mako | |
 | `colors-polybar` | `polybar` | Polybar | |
 | `colors-rofi-dark.rasi`, `colors-rofi-light.rasi` | `rofi-dark`, `rofi-light` | Rofi | Enable the variant your rofi config includes |
-| `colors-sway` | `sway` | Sway | `include` it in your Sway config to get the `$color*` variables |
+| `colors-sway` | `sway` | Sway | `include` it in your Sway config to get the `$color*` variables; the bundle's leaf runs `swaymsg reload` for live effect |
 | `colors-waybar.css` | `waybar` | Waybar | Import it from your Waybar stylesheet |
 | `dunstrc` | `dunst` | Dunst | |
 

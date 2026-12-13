@@ -273,6 +273,47 @@ func TestDunstLeaf(t *testing.T) {
 	}
 }
 
+func TestSwayLeaf(t *testing.T) {
+	binDir, logFile := stubBin(t, "swaymsg", "exit 0\n")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := hookCfg(t.TempDir(), []string{"sway"})
+
+	if code := runBuiltinLeafAt(t, cfg, "sway", "0"); code != 0 {
+		t.Errorf("palette-not-ready exit = %d, want 0", code)
+	}
+	if got := readStubLog(t, logFile); got != "" {
+		t.Errorf("swaymsg invoked despite palette-not-ready: %q", got)
+	}
+
+	if code := runBuiltinLeafAt(t, cfg, "sway", "1"); code != 0 {
+		t.Errorf("reload exit = %d, want 0", code)
+	}
+	if got := readStubLog(t, logFile); got != "reload" {
+		t.Errorf("swaymsg log = %q, want %q", got, "reload")
+	}
+
+	t.Setenv("PATH", t.TempDir())
+	if code := runBuiltinLeafAt(t, cfg, "sway", "1"); code != 0 {
+		t.Errorf("missing swaymsg exit = %d, want 0", code)
+	}
+}
+
+func TestSwayLeafReloadFailsWithoutDaemonSkips(t *testing.T) {
+	binDir, logFile := stubBin(t, "swaymsg", "exit 3\n")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cfg := hookCfg(t.TempDir(), []string{"sway"})
+
+	if exec.Command("pgrep", "-x", "sway").Run() == nil {
+		t.Skip("Sway is running on this machine")
+	}
+	if code := runBuiltinLeafAt(t, cfg, "sway", "1"); code != 0 {
+		t.Errorf("failed reload without daemon exit = %d, want 0", code)
+	}
+	if got := readStubLog(t, logFile); got != "reload" {
+		t.Errorf("swaymsg log = %q, want %q", got, "reload")
+	}
+}
+
 func TestDunstLeafReloadFailureStillExitsZero(t *testing.T) {
 	binDir, _ := stubBin(t, "dunstctl", "exit 1\n")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))

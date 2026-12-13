@@ -24,7 +24,7 @@ var Integrations = map[string]Integration{
 	"rex":            {Hook: "rex", OS: "darwin"},
 	"jankyborders":   {Hook: "jankyborders", OS: "darwin"},
 	"waybar":         {Templates: []string{"colors-waybar.css"}, OS: "linux"},
-	"sway":           {Templates: []string{"colors-sway"}, OS: "linux"},
+	"sway":           {Templates: []string{"colors-sway"}, Hook: "sway", OS: "linux"},
 	"hyprland":       {Templates: []string{"colors-hyprland.conf"}, Hook: "hyprland", OS: "linux"},
 	"hyprland-lua":   {Templates: []string{"kwall-hypr.lua"}, Hook: "hyprland", OS: "linux"},
 	"mako":           {Templates: []string{"colors-mako"}, OS: "linux"},
