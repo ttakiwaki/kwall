@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,6 +197,92 @@ func TestReplacerModifiersAndRenderAll(t *testing.T) {
 		if line != p.Colors[i].Hex() {
 			t.Errorf("plain colors line %d = %q, want %q", i, line, p.Colors[i].Hex())
 		}
+	}
+}
+
+func TestParseProcUnixKittySockets(t *testing.T) {
+	data := "Num       RefCount Protocol Flags    Type  St Inode Path\n" +
+		"ffff8800: 00000002 00000000 00010000 0001 01  11111 /tmp/mykitty-4524\n" +
+		"ffff8801: 00000002 00000000 00010000 0001 01  22222 @kitty-5125-abcdef\n" +
+		"ffff8802: 00000002 00000000 00010000 0001 01  33333 /run/user/1000/bus\n" +
+		"ffff8803: 00000002 00000000 00010000 0001 01  44444 /run/user/1000/wayland-1\n" +
+		"short line\n"
+	got := parseProcUnixKittySockets(data)
+	want := []string{"unix:/tmp/mykitty-4524", "unix:@kitty-5125-abcdef"}
+	if len(got) != len(want) {
+		t.Fatalf("parseProcUnixKittySockets = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("target[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestKittySocketTargetsIncludesEnv(t *testing.T) {
+	// Isolate socket discovery from the host: point TMPDIR and
+	// XDG_RUNTIME_DIR at empty temp dirs so only the env target remains
+	// (plus any Linux abstract sockets, which we filter out).
+	t.Setenv("KITTY_LISTEN_ON", "unix:/tmp/mykitty-test-1234")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+
+	found := false
+	for _, target := range kittySocketTargets() {
+		if target == "unix:/tmp/mykitty-test-1234" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("KITTY_LISTEN_ON target missing from kittySocketTargets() = %v", kittySocketTargets())
+	}
+}
+
+func TestReloadKittyBroadcastsToDiscoveredSockets(t *testing.T) {
+	// Short path: unix socket paths are length-limited (~104 chars).
+	dir, err := os.MkdirTemp("/tmp", "kwtest-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	walCache := filepath.Join(dir, "wal")
+	if err := os.MkdirAll(walCache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(walCache, "colors-kitty.conf")
+	if err := os.WriteFile(conf, []byte("background #000000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// A real unix socket named like a kitty listen socket, discovered via
+	// the TMPDIR glob and deduplicated against $KITTY_LISTEN_ON.
+	sockPath := filepath.Join(dir, "mykitty-9999")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	binDir := t.TempDir()
+	logFile := filepath.Join(t.TempDir(), "log")
+	stub := "#!/bin/sh\necho \"$@\" >> \"" + logFile + "\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "kitten"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("KITTY_LISTEN_ON", "unix:"+sockPath)
+
+	reloadKitty(&config.Config{WalCacheDir: walCache})
+
+	raw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("stub kitten never invoked: %v", err)
+	}
+	want := "--to unix:" + sockPath + " set-colors --all --configured " + conf
+	if n := strings.Count(string(raw), want); n != 1 {
+		t.Errorf("kitten invoked %d times with %q, want exactly 1 (log:\n%s)", n, want, raw)
 	}
 }
 
