@@ -177,7 +177,23 @@ palette from `$KWALL_WAL_DIR/colors.sh`, `colors.json`, or the plain
 2. Near the top of `hyprland.conf` (hyprlang configs only), add
    `source = ~/.cache/wal/colors-hyprland.conf` so your variables
    (`$color0`…, `general { col.active_border = $color4 }`, …) read the
-   rendered file.
+   rendered file. Minimal working structure:
+
+   ```conf
+   source = ~/.cache/wal/colors-hyprland.conf
+
+   general {
+       border_size = 2
+       col.active_border   = $color4 $color5 45deg
+       col.inactive_border = $color0
+   }
+   ```
+
+   Order and overrides matter: `source=` must come **before** the
+   `general {}` block that uses the variables (hyprlang is
+   sequential), `border_size` must be `> 0`, and a later hard-coded
+   `col.active_border` elsewhere in the config silently wins over
+   the kwall one — keep exactly one definition.
 3. Change wallpaper with kwall. Success is silent. If the leaf warns
    "skipped (Hyprland not running)", kwall was launched outside the
    Hyprland session — the rendered file still applies at next login.
@@ -207,6 +223,13 @@ palette from `$KWALL_WAL_DIR/colors.sh`, `colors.json`, or the plain
    The shipped template maps the gradient to `color4`/`color5` and
    inactive to `color0`; override it via
    `~/.config/wal/templates/kwall-hypr.lua` to pick other slots.
+
+   Structure rules for Lua: the `dofile` lines must **execute before**
+   the `hl.config` call that uses `active`/`inactive` — in split
+   configs, before the `require()` of any file that sets borders.
+   Merge `col` into your one effective `general` table (a later
+   `hl.config({ general = { col = {…} } })` with hard-coded colours
+   overrides these), and keep `border_size > 0` in that same table.
 
 ### sway
 
