@@ -6,6 +6,7 @@
 [wallpaper]
 dir = "~/Pictures/Wallpapers"
 backend = "auto"
+allow_gifs = false  # animated GIFs with awww/swww
 
 [colors]
 enabled = true

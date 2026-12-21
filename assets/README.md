@@ -450,6 +450,10 @@ if set to absolute paths.
 - `[wallpaper] dir` — wallpaper directory (default `~/Pictures/Wallpapers`).
 - `[wallpaper] backend` — `auto` (default), `plist`/`macos` (macOS 14+),
   `osascript` (macOS ≤13), `wallpaper` (active Space only), `awww`/`swww` (Linux).
+- `[wallpaper] allow_gifs` (default `false`) enables GIFs for the picker,
+  `set`, `random` and `cache` with awww/swww (including Linux `auto`).
+  Thumbnails and colours use the first frame. The backend receives the
+  original GIF for playback. MP4 files remain unsupported.
 - `[colors] enabled` (default `true`), `mode` (`dark` default | `light` |
   `auto`), `saturation` / `contrast` (multipliers ≥ 0, default `1.0`),
   `alpha` (background opacity 0..100, default `100`), `kitty_reload`
@@ -478,6 +482,7 @@ as direct entries). Legacy `[reload] kitty` still applies when
 | Variable | Effect |
 |---|---|
 | `WALLPAPER_DIR` | wallpaper directory |
+| `KWALL_ALLOW_GIFS` | override `wallpaper.allow_gifs` (1/0) |
 | `KWALL_BACKEND` | `auto`, `plist`/`macos`, `osascript`, `wallpaper`, `awww`/`swww` |
 | `KWALL_AWWW_ARGS` | extra flags for `awww img`, e.g. `--resize fit --outputs DP-1` |
 | `KWALL_COLORS=1/0` | enable/disable palette extraction (default on; `KWALL_PYWAL` is a legacy alias) |

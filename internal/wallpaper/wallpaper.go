@@ -22,29 +22,6 @@ import (
 
 var hookTimeout = 15 * time.Second
 
-// backend picks the wallpaper setter: $KWALL_BACKEND if set, then cfgBackend,
-// otherwise the default for this OS (plist on macOS, awww on Linux).
-func backend(cfgBackend string) string {
-	b := strings.ToLower(strings.TrimSpace(os.Getenv("KWALL_BACKEND")))
-	if b == "" {
-		b = strings.ToLower(strings.TrimSpace(cfgBackend))
-	}
-	switch b {
-	case "", "auto":
-		switch runtime.GOOS {
-		case "darwin":
-			return "plist"
-		case "linux":
-			return "awww"
-		}
-		return ""
-	case "macos":
-		return "plist"
-	default:
-		return b
-	}
-}
-
 // Set changes the wallpaper using the environment or OS default backend.
 func Set(abs string) error {
 	return SetWithConfig(nil, abs)
@@ -52,11 +29,7 @@ func Set(abs string) error {
 
 // SetWithConfig changes the wallpaper using cfg's backend (overridden by $KWALL_BACKEND).
 func SetWithConfig(cfg *config.Config, abs string) error {
-	cfgBackend := ""
-	if cfg != nil {
-		cfgBackend = cfg.Backend
-	}
-	switch b := backend(cfgBackend); b {
+	switch b := cfg.EffectiveBackend(); b {
 	case "plist":
 		return setPlist(abs)
 	case "osascript":

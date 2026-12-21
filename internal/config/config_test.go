@@ -26,7 +26,7 @@ func TestListImages(t *testing.T) {
 	touch(t, filepath.Join(dir, ".hidden.jpg"))
 	touch(t, filepath.Join(dir, ".git", "d.jpg"))
 
-	got, err := ListImages(dir)
+	got, err := (&Config{}).ListImages(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestListEntries(t *testing.T) {
 	touch(t, filepath.Join(dir, "sub", "nested.png"))
 	touch(t, filepath.Join(dir, "sub2", ".hidden", "e.jpg"))
 
-	files, dirs, err := ListEntries(dir)
+	files, dirs, err := (&Config{}).ListEntries(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestListEntries(t *testing.T) {
 }
 
 func TestListEntriesMissingDir(t *testing.T) {
-	if _, _, err := ListEntries(filepath.Join(t.TempDir(), "nope")); err == nil {
+	if _, _, err := (&Config{}).ListEntries(filepath.Join(t.TempDir(), "nope")); err == nil {
 		t.Fatal("expected error for missing directory")
 	}
 }
@@ -73,14 +73,14 @@ func TestListImagesSymlinkRoot(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Skip("symlinks unavailable")
 	}
-	got, err := ListImages(link)
+	got, err := (&Config{}).ListImages(link)
 	if err != nil || len(got) != 1 || got[0] != "a.png" {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
 
 func TestListImagesMissingDir(t *testing.T) {
-	if _, err := ListImages(filepath.Join(t.TempDir(), "nope")); err == nil {
+	if _, err := (&Config{}).ListImages(filepath.Join(t.TempDir(), "nope")); err == nil {
 		t.Fatal("expected error for missing directory")
 	}
 }
@@ -382,4 +382,51 @@ hooks = ["rex"]
 	if cfg.Colors.KittyReload {
 		t.Error("Colors.KittyReload = true, want false from legacy reload.kitty")
 	}
+}
+
+func TestGIFSelection(t *testing.T) {
+	t.Setenv("KWALL_BACKEND", "")
+	dir := t.TempDir()
+	for _, file := range []string{"a.jpg", "b.GiF", "c.mp4", ".hidden.gif", "sub/d.gif"} {
+		touch(t, filepath.Join(dir, file))
+	}
+	cfg := &Config{WallpaperDir: dir, Backend: "awww"}
+	check := func(wantGIF bool) {
+		t.Helper()
+		want := []string{"a.jpg"}
+		if wantGIF {
+			want = append(want, "b.GiF")
+		}
+		if files, _, err := cfg.ListEntries(dir); err != nil || !reflect.DeepEqual(files, want) {
+			t.Fatalf("picker got %v, %v, want %v", files, err, want)
+		}
+		if wantGIF {
+			want = append(want, "sub/d.gif")
+		}
+		if files, err := cfg.ListImages(dir); err != nil || !reflect.DeepEqual(files, want) {
+			t.Fatalf("recursive scan got %v, %v, want %v", files, err, want)
+		}
+		if _, err := cfg.ResolveInput(filepath.Join(dir, "b.GiF")); (err == nil) != wantGIF {
+			t.Fatalf("GIF acceptance should be %v, got error %v", wantGIF, err)
+		}
+		if _, err := cfg.ResolveInput(filepath.Join(dir, "c.mp4")); err == nil {
+			t.Fatal("accepted MP4")
+		}
+	}
+	check(false)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[wallpaper]\nallow_gifs = true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.loadTOML(path); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	t.Setenv("KWALL_BACKEND", "plist")
+	check(false)
+	t.Setenv("KWALL_BACKEND", "swww")
+	check(true)
+	t.Setenv("KWALL_ALLOW_GIFS", "0")
+	cfg.applyEnvOverrides()
+	check(false)
 }

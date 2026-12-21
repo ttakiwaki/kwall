@@ -51,6 +51,7 @@ type CacheConfig struct {
 // Config holds every path and setting kwall needs.
 type Config struct {
 	WallpaperDir string // where wallpapers live ($WALLPAPER_DIR)
+	AllowGIFs    bool
 	Backend      string // "auto" | "macos" | "plist" | "osascript" | "wallpaper" | "awww" | "swww"
 	ConfigDir    string // ~/.config/kwall (config.toml and hooks/ live here)
 	WalConfigDir string // ~/.config/wal (user templates live here)
@@ -126,6 +127,7 @@ const defaultConfigTOML = `# kwall config — env vars override this file; [*.da
 
 [wallpaper]
 # dir     = "~/Pictures/Wallpapers"
+# allow_gifs = false       # animated GIFs with awww/swww
 # backend = "auto"          # auto | plist | osascript | wallpaper | awww
 
 [colors]
@@ -186,6 +188,11 @@ func (c *Config) loadTOML(path string) error {
 		return err
 	} else if ok && v != "" {
 		c.WallpaperDir = v
+	}
+	if v, ok, err := data.getBool("wallpaper.allow_gifs"); err != nil {
+		return err
+	} else if ok {
+		c.AllowGIFs = v
 	}
 	if v, ok, err := data.getString("wallpaper.backend"); err != nil {
 		return err
@@ -346,6 +353,9 @@ func (c *Config) applyEnvOverrides() {
 	if v := strings.TrimSpace(os.Getenv("KWALL_BACKEND")); v != "" {
 		c.Backend = strings.ToLower(v)
 	}
+	if b, ok := envBool("KWALL_ALLOW_GIFS"); ok {
+		c.AllowGIFs = b
+	}
 	if b, ok := envBool("KWALL_COLORS"); ok {
 		c.Colors.Enabled = b
 	} else if b, ok := envBool("KWALL_PYWAL"); ok {
@@ -411,9 +421,36 @@ func expandHome(p, home string) string {
 	return p
 }
 
-// IsImage reports whether name has a supported image extension.
-func IsImage(name string) bool {
-	return Extensions[strings.ToLower(filepath.Ext(name))]
+// EffectiveBackend picks the wallpaper setter: $KWALL_BACKEND if set, then the configured backend,
+// otherwise the default for this OS (plist on macOS, awww on Linux).
+func (c *Config) EffectiveBackend() string {
+	b := strings.ToLower(strings.TrimSpace(os.Getenv("KWALL_BACKEND")))
+	if b == "" && c != nil {
+		b = strings.ToLower(strings.TrimSpace(c.Backend))
+	}
+	switch b {
+	case "", "auto":
+		switch runtime.GOOS {
+		case "darwin":
+			return "plist"
+		case "linux":
+			return "awww"
+		}
+		return ""
+	case "macos":
+		return "plist"
+	default:
+		return b
+	}
+}
+
+func (c *Config) supportsImage(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	if ext == ".gif" && c.AllowGIFs {
+		b := c.EffectiveBackend()
+		return b == "awww" || b == "swww"
+	}
+	return Extensions[ext]
 }
 
 // resolveDir validates dir and resolves symlinks (WalkDir and ReadDir do not
@@ -434,7 +471,7 @@ func resolveDir(dir string) (string, error) {
 
 // ListImages walks dir and returns the supported images as sorted paths
 // relative to dir. Hidden files and directories are skipped.
-func ListImages(dir string) ([]string, error) {
+func (c *Config) ListImages(dir string) ([]string, error) {
 	root, err := resolveDir(dir)
 	if err != nil {
 		return nil, err
@@ -451,7 +488,7 @@ func ListImages(dir string) ([]string, error) {
 			}
 			return nil
 		}
-		if d.IsDir() || !IsImage(d.Name()) {
+		if d.IsDir() || !c.supportsImage(d.Name()) {
 			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
@@ -477,7 +514,7 @@ func ListImages(dir string) ([]string, error) {
 // inside dir, sorted by name. Hidden entries are skipped. Unlike ListImages it
 // does not recurse: the picker browses one directory level at a time so folders
 // can be shown without flattening their contents.
-func ListEntries(dir string) (files, dirs []string, err error) {
+func (c *Config) ListEntries(dir string) (files, dirs []string, err error) {
 	root, err := resolveDir(dir)
 	if err != nil {
 		return nil, nil, err
@@ -502,7 +539,7 @@ func ListEntries(dir string) (files, dirs []string, err error) {
 				continue
 			}
 		}
-		if IsImage(name) {
+		if c.supportsImage(name) {
 			files = append(files, name)
 		}
 	}
@@ -543,8 +580,11 @@ func (c *Config) ResolveInput(p string) (string, error) {
 		if err != nil || fi.IsDir() {
 			continue
 		}
-		if !IsImage(cand) {
-			return "", fmt.Errorf("%s is not a supported image (jpg, jpeg, png, webp, heic)", cand)
+		if !c.supportsImage(cand) {
+			if strings.EqualFold(filepath.Ext(cand), ".gif") {
+				return "", fmt.Errorf("%s requires wallpaper.allow_gifs = true and the awww or swww backend", cand)
+			}
+			return "", fmt.Errorf("%s is not a supported image", cand)
 		}
 		return cand, nil
 	}

@@ -39,6 +39,7 @@ Environment:
   WALLPAPER_DIR          wallpaper directory (default ~/Pictures/Wallpapers)
   KWALL_BACKEND          "auto" (default), "plist"/"macos" (macOS 14+), "osascript",
                          "awww" (Linux), or "wallpaper" (active Space only)
+  KWALL_ALLOW_GIFS=1/0   allow animated GIFs with awww/swww (default off)
   KWALL_AWWW_ARGS        extra flags for "awww img", e.g. "--resize fit --outputs DP-1"
   KWALL_COLORS=1/0       enable/disable native color extraction (default on)
   KWALL_COLOR_MODE       "dark" (default), "light", or "auto"
@@ -110,7 +111,7 @@ func run(args []string) error {
 }
 
 func listImages(cfg *config.Config) ([]string, error) {
-	files, err := config.ListImages(cfg.WallpaperDir)
+	files, err := cfg.ListImages(cfg.WallpaperDir)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +195,7 @@ func parentRel(relDir string) string {
 func cmdPick(cfg *config.Config) error {
 	relDir := ""
 	for {
-		files, dirs, err := config.ListEntries(filepath.Join(cfg.WallpaperDir, relDir))
+		files, dirs, err := cfg.ListEntries(filepath.Join(cfg.WallpaperDir, relDir))
 		if err != nil {
 			return err
 		}

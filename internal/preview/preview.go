@@ -235,9 +235,9 @@ func previewTarget(cfg *config.Config, rel string) string {
 
 // printDirSummary renders a folder preview: what it contains and how to open
 // it, without listing its images in the parent view.
-func printDirSummary(abs string) {
+func printDirSummary(cfg *config.Config, abs string) {
 	name := filepath.Base(abs)
-	files, dirs, err := config.ListEntries(abs)
+	files, dirs, err := cfg.ListEntries(abs)
 	if err != nil {
 		fmt.Printf("%s/\n\n(unreadable folder)\n", name)
 		return
@@ -258,7 +258,7 @@ func Render(cfg *config.Config, rel string) error {
 	abs := previewTarget(cfg, rel)
 	if info, err := os.Stat(abs); err == nil && info.IsDir() {
 		Clear() // remove any image left over from the previous preview
-		printDirSummary(abs)
+		printDirSummary(cfg, abs)
 		return nil
 	}
 

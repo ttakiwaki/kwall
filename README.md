@@ -47,7 +47,11 @@ kwall random                     # or let it choose
 | `kwall cache [--prune]` | pre-generate thumbnails |
 | `kwall version` | print the version |
 
-Formats: `.jpg .jpeg .png .webp .heic`. Picker keys: `j`/`k` move,
+Formats: `.jpg .jpeg .png .webp .heic`. On Linux, set `allow_gifs = true`
+under `[wallpaper]` to include animated GIFs with awww or swww. Previews
+use the first frame. MP4s stay hidden.
+
+Picker keys: `j`/`k` move,
 `Enter`/`l` open, `h` up, `/` search, `q` quit.
 
 ## Configuration
@@ -62,6 +66,7 @@ cp assets/config.example.toml ~/.config/kwall/config.toml
 ```toml
 [wallpaper]
 dir = "~/Pictures/Wallpapers"
+allow_gifs = false
 
 [colors]
 enabled = true
