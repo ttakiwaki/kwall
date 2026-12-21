@@ -23,6 +23,7 @@ type Integration struct {
 var Integrations = map[string]Integration{
 	"rex":            {Hook: "rex", OS: "darwin"},
 	"jankyborders":   {Hook: "jankyborders", OS: "darwin"},
+	"cava":           {Hook: "cava", OS: "linux"},
 	"waybar":         {Templates: []string{"colors-waybar.css"}, OS: "linux"},
 	"sway":           {Templates: []string{"colors-sway"}, Hook: "sway", OS: "linux"},
 	"hyprland":       {Templates: []string{"colors-hyprland.conf"}, Hook: "hyprland", OS: "linux"},
