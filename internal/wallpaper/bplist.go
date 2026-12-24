@@ -532,7 +532,7 @@ func writeBplistHeader(w io.Writer, tag byte, count int, scratch *[16]byte) (int
 }
 
 func validIntSize(n int) bool {
-	return n == 1 || n == 2 || n == 4 || n == 8
+	return n >= 1 && n <= 8
 }
 
 func minIntSize(maxVal uint64) int {

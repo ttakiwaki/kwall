@@ -2,6 +2,8 @@ package wallpaper
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -163,5 +165,85 @@ func TestBplistSentinelDateAndImageConfig(t *testing.T) {
 	}
 	if !bytes.Contains(outXML, []byte("4001-01-01T00:00:00Z")) {
 		t.Fatalf("sentinel date did not round-trip losslessly:\n%s", outXML)
+	}
+}
+
+func TestBplistNonPowerOfTwoSizes(t *testing.T) {
+	for _, n := range []int{1, 2, 3, 4, 5, 6, 7, 8} {
+		if !validIntSize(n) {
+			t.Fatalf("expected validIntSize(%d) = true", n)
+		}
+	}
+	for _, n := range []int{-1, 0, 9, 16} {
+		if validIntSize(n) {
+			t.Fatalf("expected validIntSize(%d) = false", n)
+		}
+	}
+
+	// Synthetic bplist00 files with non-power-of-two sizes: {"k": "v"}
+	buildSimple := func(offSize, refSize int) []byte {
+		var buf bytes.Buffer
+		buf.Write(bplistMagic)
+		offDict := uint64(buf.Len())
+		buf.WriteByte(0xd1)
+		refScratch := make([]byte, refSize)
+		writeUintBE(refScratch, 1) // kRef
+		buf.Write(refScratch)
+		writeUintBE(refScratch, 2) // vRef
+		buf.Write(refScratch)
+		offKey := uint64(buf.Len())
+		buf.Write([]byte{0x51, 'k'})
+		offVal := uint64(buf.Len())
+		buf.Write([]byte{0x51, 'v'})
+		offTable := uint64(buf.Len())
+		offScratch := make([]byte, offSize)
+		for _, off := range []uint64{offDict, offKey, offVal} {
+			writeUintBE(offScratch, off)
+			buf.Write(offScratch)
+		}
+		var trailer [32]byte
+		trailer[6] = byte(offSize)
+		trailer[7] = byte(refSize)
+		binary.BigEndian.PutUint64(trailer[8:16], 3)
+		binary.BigEndian.PutUint64(trailer[16:24], 0)
+		binary.BigEndian.PutUint64(trailer[24:32], offTable)
+		buf.Write(trailer[:])
+		return buf.Bytes()
+	}
+
+	for _, tc := range []struct{ off, ref int }{
+		{3, 1},
+		{3, 3},
+		{5, 3},
+	} {
+		root, err := parseBplist(buildSimple(tc.off, tc.ref))
+		if err != nil {
+			t.Fatalf("parseBplist(off=%d, ref=%d): %v", tc.off, tc.ref, err)
+		}
+		if got := root.dictGet("k").text; got != "v" {
+			t.Fatalf("off=%d ref=%d: got %q, want %q", tc.off, tc.ref, got, "v")
+		}
+	}
+
+	// Reject out-of-range sizes.
+	if _, err := parseBplist(buildSimple(9, 1)); err == nil {
+		t.Fatalf("expected error for off=9")
+	}
+
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	payload := bytes.Repeat([]byte{0x42}, 70*1024)
+	xmlIn := plistHeader + `<dict><key>Blob</key><data>` + base64.StdEncoding.EncodeToString(payload) + `</data></dict>` + "\n" + plistFooter
+	binIn, err := plutilToBinary([]byte(xmlIn), "-")
+	if err != nil {
+		t.Fatalf("plutilToBinary: %v", err)
+	}
+	parsed, err := parseBplist(binIn)
+	if err != nil {
+		t.Fatalf("parseBplist(plutil >64KiB): %v", err)
+	}
+	if got := parsed.dictGet("Blob").raw; !bytes.Equal(got, payload) {
+		t.Fatalf("blob mismatch: got %d bytes, want %d bytes", len(got), len(payload))
 	}
 }
