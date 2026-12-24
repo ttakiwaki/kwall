@@ -110,6 +110,26 @@ func waitForStoreWrite(idxPath string, before time.Time) {
 	}
 }
 
+// liveSpaceUUIDs returns the Space UUIDs currently known to Mission Control
+// (com.apple.spaces, read through cfprefsd via `defaults export`).
+func liveSpaceUUIDs() (map[string]struct{}, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), macOSCmdTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "defaults", "export", "com.apple.spaces", "-").Output()
+	if err != nil {
+		return nil, fmt.Errorf("defaults export com.apple.spaces: %w", err)
+	}
+	root, err := parsePlistXML(out)
+	if err != nil {
+		return nil, err
+	}
+	ids := collectSpaceUUIDs(root)
+	if len(ids) == 0 {
+		return nil, errors.New("no Space UUIDs found in com.apple.spaces")
+	}
+	return ids, nil
+}
+
 func indexPlistPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -174,10 +194,15 @@ func setViaStore(abs, idxPath string) error {
 	tmp := fmt.Sprintf("%s.tmp-%d", idxPath, os.Getpid())
 	defer os.Remove(tmp)
 
+	liveSpaces, liveErr := liveSpaceUUIDs()
+
 	if isBplist(rawStore) {
 		root, err := parseBplist(rawStore)
 		if err != nil {
 			return err
+		}
+		if liveErr == nil {
+			pruneStaleSpaces(root, liveSpaces)
 		}
 		if _, err := updateWallpaperStore(root, u, cfgBin, time.Now()); err != nil {
 			return err
@@ -202,6 +227,9 @@ func setViaStore(abs, idxPath string) error {
 		root, err := parsePlistXML(storeXML)
 		if err != nil {
 			return err
+		}
+		if liveErr == nil {
+			pruneStaleSpaces(root, liveSpaces)
 		}
 		if _, err := updateWallpaperStore(root, u, cfgBin, time.Now()); err != nil {
 			return err

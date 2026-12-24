@@ -297,6 +297,60 @@ func updateWallpaperStore(root *plistNode, fileURL string, configBytes []byte, n
 	return updated, nil
 }
 
+// collectSpaceUUIDs returns every non-empty string stored under a "uuid" key
+// anywhere in a preferences plist (e.g. the com.apple.spaces export), upper-cased
+// so UUID comparisons are case-insensitive.
+func collectSpaceUUIDs(root *plistNode) map[string]struct{} {
+	ids := make(map[string]struct{})
+	var walk func(*plistNode)
+	walk = func(n *plistNode) {
+		if n == nil {
+			return
+		}
+		switch n.kind {
+		case "dict":
+			if u := n.dictGet("uuid"); u != nil && u.kind == "string" && u.text != "" {
+				ids[strings.ToUpper(u.text)] = struct{}{}
+			}
+			for _, e := range n.entries {
+				walk(e.val)
+			}
+		case "array":
+			for _, item := range n.items {
+				walk(item)
+			}
+		}
+	}
+	walk(root)
+	return ids
+}
+
+// pruneStaleSpaces drops Space entries whose UUID is not in live. macOS keeps
+// historical Spaces in Index.plist, and every entry carries its own copy of the
+// large Idle/lock-screen blob, so letting them accumulate bloats WallpaperAgent.
+// live must be non-empty to avoid deleting every entry if the caller's query
+// fails. It returns the number of removed entries.
+func pruneStaleSpaces(root *plistNode, live map[string]struct{}) int {
+	if root == nil || root.kind != "dict" || len(live) == 0 {
+		return 0
+	}
+	spaces := root.dictGet("Spaces")
+	if spaces == nil || spaces.kind != "dict" {
+		return 0
+	}
+	kept := spaces.entries[:0]
+	removed := 0
+	for _, e := range spaces.entries {
+		if _, ok := live[strings.ToUpper(e.key)]; ok {
+			kept = append(kept, e)
+		} else {
+			removed++
+		}
+	}
+	spaces.entries = kept
+	return removed
+}
+
 func updateDesktopNode(desktop *plistNode, configBytes []byte, configB64 string, now time.Time, nowStr string) bool {
 	if desktop == nil || desktop.kind != "dict" {
 		return false
