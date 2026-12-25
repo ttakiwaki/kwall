@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"kwall/internal/config"
+	"kwall/internal/preview"
 )
 
 // ErrCancelled is returned when the user quits fzf without choosing anything.
@@ -114,9 +115,12 @@ func Pick(cfg *config.Config, relDir string, rows []string) (string, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = os.Stderr
 	// The preview subprocess must look in the same directories we listed.
+	// Resolve the preview graphics protocol here (while attached to the TTY)
+	// and forward it so the piped preview subprocess never has to probe.
 	cmd.Env = append(os.Environ(),
 		"WALLPAPER_DIR="+cfg.WallpaperDir,
 		"KWALL_PICK_DIR="+relDir,
+		"KWALL_PREVIEW_PROTOCOL="+preview.DetectProtocol(cfg),
 	)
 
 	if err := cmd.Run(); err != nil {

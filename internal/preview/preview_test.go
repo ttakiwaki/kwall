@@ -30,6 +30,121 @@ func TestIcatArgs(t *testing.T) {
 	}
 }
 
+func TestChafaArgs(t *testing.T) {
+	got := ChafaArgs("/img.jpg", "80", "24", false)
+	want := []string{
+		"--format=sixels", "--animate=off", "--polite=on", "--dither=diffusion",
+		"--probe=off", "--size=80x24", "/img.jpg",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	got = ChafaArgs("/img.jpg", "", "", true)
+	want = []string{
+		"--format=sixels", "--animate=off", "--polite=on", "--dither=diffusion", "/img.jpg",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestDetectProtocol(t *testing.T) {
+	// Stub chafa in PATH when needed.
+	withChafa := t.TempDir()
+	if err := os.WriteFile(filepath.Join(withChafa, "chafa"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	noChafa := t.TempDir()
+
+	// Explicit override wins over everything.
+	t.Setenv("KWALL_PREVIEW_PROTOCOL", "sixel")
+	t.Setenv("KITTY_WINDOW_ID", "1")
+	if got := DetectProtocol(&config.Config{}); got != ProtocolSixel {
+		t.Fatalf("explicit env = %q, want %q", got, ProtocolSixel)
+	}
+
+	// Config override wins in auto detection when env is unset.
+	t.Setenv("KWALL_PREVIEW_PROTOCOL", "")
+	if got := DetectProtocol(&config.Config{Preview: config.PreviewConfig{Protocol: "none"}}); got != ProtocolNone {
+		t.Fatalf("explicit config = %q, want %q", got, ProtocolNone)
+	}
+
+	// Auto prefers Kitty over TERM=foot.
+	t.Setenv("KITTY_WINDOW_ID", "1")
+	t.Setenv("TERM", "foot")
+	t.Setenv("TERM_PROGRAM", "")
+	t.Setenv("PATH", withChafa)
+	if got := DetectProtocol(&config.Config{}); got != ProtocolKitty {
+		t.Fatalf("kitty priority = %q, want %q", got, ProtocolKitty)
+	}
+
+	// Auto picks sixel in foot when chafa is installed.
+	t.Setenv("KITTY_WINDOW_ID", "")
+	t.Setenv("TERM", "foot-extra")
+	t.Setenv("PATH", withChafa)
+	if got := DetectProtocol(&config.Config{}); got != ProtocolSixel {
+		t.Fatalf("foot with chafa = %q, want %q", got, ProtocolSixel)
+	}
+
+	// Auto picks sixel via TERM_PROGRAM=WezTerm.
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("TERM_PROGRAM", "WezTerm")
+	if got := DetectProtocol(&config.Config{}); got != ProtocolSixel {
+		t.Fatalf("wezterm with chafa = %q, want %q", got, ProtocolSixel)
+	}
+
+	// Auto falls back to none when chafa is missing.
+	t.Setenv("TERM", "foot")
+	t.Setenv("TERM_PROGRAM", "")
+	t.Setenv("PATH", noChafa)
+	if got := DetectProtocol(&config.Config{}); got != ProtocolNone {
+		t.Fatalf("foot without chafa = %q, want %q", got, ProtocolNone)
+	}
+
+	// Unknown terminal in auto mode falls back to none.
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("PATH", withChafa)
+	if got := DetectProtocol(&config.Config{}); got != ProtocolNone {
+		t.Fatalf("unknown term = %q, want %q", got, ProtocolNone)
+	}
+}
+
+func TestRenderSixel(t *testing.T) {
+	cfg, _ := newTestConfig(t)
+	logFile := filepath.Join(t.TempDir(), "chafa.args")
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + logFile + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "chafa"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("KITTY_WINDOW_ID", "")
+	t.Setenv("KWALL_PREVIEW_PROTOCOL", "sixel")
+	t.Setenv("KWALL_PICK_DIR", "")
+	t.Setenv("FZF_PREVIEW_COLUMNS", "80")
+	t.Setenv("FZF_PREVIEW_LINES", "24")
+
+	if err := Render(cfg, "a.jpg"); err != nil {
+		t.Fatalf("Render sixel failed: %v", err)
+	}
+	raw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("chafa stub was not called: %v", err)
+	}
+	got := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	want := ChafaArgs(filepath.Join(cfg.WallpaperDir, "a.jpg"), "80", "24", false)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("chafa args = %v, want %v", got, want)
+	}
+
+	// Explicit sixel without chafa returns an error.
+	t.Setenv("PATH", t.TempDir())
+	if err := Render(cfg, "a.jpg"); err == nil {
+		t.Fatal("expected error when chafa is missing for explicit sixel protocol")
+	}
+}
+
 func TestPreviewTarget(t *testing.T) {
 	cfg := &config.Config{WallpaperDir: "/walls"}
 

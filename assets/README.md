@@ -490,6 +490,7 @@ as direct entries). Legacy `[reload] kitty` still applies when
 | `KWALL_ALPHA` | background opacity percentage 0..100 |
 | `KWALL_RELOAD_KITTY=1/0` | live-push palette to open Kitty windows (default on) |
 | `KWALL_THUMB_SIZE` | thumbnail longest edge in px (default `1000`) |
+| `KWALL_PREVIEW_PROTOCOL` | preview renderer: `auto` (default), `kitty`, `sixel` (uses `chafa`), or `none` |
 | `KWALL_UNICODE_PLACEHOLDER=0` | disable Kitty unicode placeholders in previews if they misrender |
 
 `awww` also reads its own variables (`AWWW_TRANSITION`, etc.) as usual.

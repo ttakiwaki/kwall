@@ -30,6 +30,9 @@ enabled = [] # e.g. ["rex", "jankyborders"]
 [integrations.linux]
 enabled = [] # e.g. ["waybar", "hyprland"] (Lua configs: "hyprland-lua" instead of "hyprland")
 
+[preview]
+protocol = "auto"   # auto | kitty | sixel | none (sixel uses chafa)
+
 [cache]
 thumb_size = 1000
 auto_prune = true

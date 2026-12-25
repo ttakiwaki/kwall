@@ -1,5 +1,6 @@
-// Package preview renders wallpaper previews with kitten icat and manages
-// the thumbnail cache (generated with sips, ImageMagick or ffmpeg).
+// Package preview renders wallpaper previews with kitten icat (Kitty) or
+// chafa (sixel) and manages the thumbnail cache (generated with sips,
+// ImageMagick or ffmpeg).
 package preview
 
 import (
@@ -113,9 +114,61 @@ func HasThumbnailer() bool {
 	return ok
 }
 
+// Supported terminal preview graphics protocols.
+const (
+	ProtocolAuto  = "auto"
+	ProtocolKitty = "kitty"
+	ProtocolSixel = "sixel"
+	ProtocolNone  = "none"
+)
+
 // InKitty reports whether we are running inside a Kitty window.
 func InKitty() bool {
 	return os.Getenv("KITTY_WINDOW_ID") != ""
+}
+
+// HasChafa reports whether chafa is available in PATH for sixel rendering.
+func HasChafa() bool {
+	_, err := exec.LookPath("chafa")
+	return err == nil
+}
+
+// inSixelTerminal reports whether TERM or TERM_PROGRAM identifies a terminal
+// known to support sixel graphics.
+func inSixelTerminal() bool {
+	term := strings.ToLower(os.Getenv("TERM"))
+	for _, prefix := range []string{"foot", "mlterm", "yaft", "contour", "xterm-sixel", "mintty"} {
+		if strings.HasPrefix(term, prefix) {
+			return true
+		}
+	}
+	switch strings.ToLower(os.Getenv("TERM_PROGRAM")) {
+	case "wezterm", "contour", "foot", "mlterm", "yaft", "mintty":
+		return true
+	}
+	return false
+}
+
+// DetectProtocol resolves the preview graphics protocol to use: explicit
+// KWALL_PREVIEW_PROTOCOL or cfg.Preview.Protocol wins; otherwise "auto"
+// prefers Kitty, then sixel (when chafa is installed), then "none".
+func DetectProtocol(cfg *config.Config) string {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv("KWALL_PREVIEW_PROTOCOL")))
+	if raw == "" && cfg != nil {
+		raw = strings.ToLower(strings.TrimSpace(cfg.Preview.Protocol))
+	}
+	switch raw {
+	case ProtocolKitty, ProtocolSixel, ProtocolNone:
+		return raw
+	default:
+		if InKitty() {
+			return ProtocolKitty
+		}
+		if inSixelTerminal() && HasChafa() {
+			return ProtocolSixel
+		}
+		return ProtocolNone
+	}
 }
 
 func thumbSize(cfg *config.Config) int {
@@ -224,6 +277,21 @@ func IcatArgs(img, cols, lines string, placeholder bool) []string {
 	return append(args, img)
 }
 
+// ChafaArgs builds the chafa arguments for sixel rendering. cols and lines
+// come from $FZF_PREVIEW_COLUMNS / $FZF_PREVIEW_LINES; when either is empty
+// no explicit size is requested. probe should be false when stdout is piped
+// (as inside fzf --preview) so chafa does not stall waiting on a TTY query.
+func ChafaArgs(img, cols, lines string, probe bool) []string {
+	args := []string{"--format=sixels", "--animate=off", "--polite=on", "--dither=diffusion"}
+	if !probe {
+		args = append(args, "--probe=off")
+	}
+	if cols != "" && lines != "" {
+		args = append(args, "--size="+cols+"x"+lines)
+	}
+	return append(args, img)
+}
+
 // previewTarget resolves a picker row to an absolute path. While browsing
 // subfolders the row is relative to KWALL_PICK_DIR rather than the root.
 func previewTarget(cfg *config.Config, rel string) string {
@@ -269,28 +337,61 @@ func Render(cfg *config.Config, rel string) error {
 		fmt.Fprintf(os.Stderr, "kwall: thumbnail failed, using original: %v\n", err)
 	}
 
-	// Set KWALL_UNICODE_PLACEHOLDER=0 to fall back to kitty's direct
-	// graphics placement if your fzf/kitty combination misrenders.
-	placeholder := os.Getenv("KWALL_UNICODE_PLACEHOLDER") != "0"
-	args := IcatArgs(img, os.Getenv("FZF_PREVIEW_COLUMNS"), os.Getenv("FZF_PREVIEW_LINES"), placeholder)
+	proto := DetectProtocol(cfg)
+	switch proto {
+	case ProtocolKitty:
+		// Set KWALL_UNICODE_PLACEHOLDER=0 to fall back to kitty's direct
+		// graphics placement if your fzf/kitty combination misrenders.
+		placeholder := os.Getenv("KWALL_UNICODE_PLACEHOLDER") != "0"
+		args := IcatArgs(img, os.Getenv("FZF_PREVIEW_COLUMNS"), os.Getenv("FZF_PREVIEW_LINES"), placeholder)
 
-	ctx, cancel := context.WithTimeout(context.Background(), icatTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "kitten", args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+		ctx, cancel := context.WithTimeout(context.Background(), icatTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "kitten", args...)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
+	case ProtocolSixel:
+		if !HasChafa() {
+			return errors.New("chafa not found in PATH (required for sixel previews)")
+		}
+		args := ChafaArgs(img, os.Getenv("FZF_PREVIEW_COLUMNS"), os.Getenv("FZF_PREVIEW_LINES"), false)
+
+		ctx, cancel := context.WithTimeout(context.Background(), icatTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "chafa", args...)
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		return cmd.Run()
+	default:
+		return nil
+	}
 }
 
 // Show prints an inline preview of abs in the terminal (used by `kwall current`).
 func Show(cfg *config.Config, abs string) error {
+	proto := DetectProtocol(cfg)
+	if proto == ProtocolNone {
+		return nil
+	}
 	img := abs
 	if thumb, _, err := EnsureThumb(cfg, abs); err == nil {
 		img = thumb
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), icatTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "kitten", "icat", "--stdin=no", img)
+	var cmd *exec.Cmd
+	switch proto {
+	case ProtocolKitty:
+		cmd = exec.CommandContext(ctx, "kitten", "icat", "--stdin=no", img)
+	case ProtocolSixel:
+		if !HasChafa() {
+			return errors.New("chafa not found in PATH (required for sixel previews)")
+		}
+		cmd = exec.CommandContext(ctx, "chafa", ChafaArgs(img, "", "", true)...)
+	default:
+		return nil
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
@@ -299,6 +400,9 @@ func Show(cfg *config.Config, abs string) error {
 // Clear removes any images kitten icat left in the terminal. Best effort.
 func Clear() {
 	if !InKitty() {
+		return
+	}
+	if p := strings.ToLower(strings.TrimSpace(os.Getenv("KWALL_PREVIEW_PROTOCOL"))); p == ProtocolSixel || p == ProtocolNone {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), icatTimeout)

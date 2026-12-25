@@ -45,6 +45,7 @@ Environment:
   KWALL_COLOR_MODE       "dark" (default), "light", or "auto"
   KWALL_ALPHA            opacity percentage 0..100 (default 100)
   KWALL_THUMB_SIZE       thumbnail longest edge in px (default 1000)
+  KWALL_PREVIEW_PROTOCOL "auto" (default), "kitty", "sixel" (uses chafa), or "none"
   KWALL_UNICODE_PLACEHOLDER=0   disable kitty's unicode placeholder mode in previews
 
 Integrations: each name listed under [integrations] enabled (or
@@ -261,7 +262,7 @@ func cmdCurrent(cfg *config.Config) error {
 		return errors.New("no wallpaper has been set with kwall yet")
 	}
 	fmt.Println(cur)
-	if preview.InKitty() {
+	if preview.DetectProtocol(cfg) != preview.ProtocolNone {
 		if _, err := os.Stat(cur); err == nil {
 			return preview.Show(cfg, cur)
 		}

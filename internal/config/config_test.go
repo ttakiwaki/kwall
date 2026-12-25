@@ -154,6 +154,7 @@ func TestLoadTOMLAndPrecedence(t *testing.T) {
 	t.Setenv("KWALL_COLORS", "")
 	t.Setenv("KWALL_PYWAL", "")
 	t.Setenv("KWALL_RELOAD_KITTY", "")
+	t.Setenv("KWALL_PREVIEW_PROTOCOL", "")
 
 	tomlPath := filepath.Join(home, ".config", "kwall", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(tomlPath), 0o755); err != nil {
@@ -174,6 +175,9 @@ kitty_reload = false
 
 [integrations]
 enabled = ["waybar", "rex", "waybar"]
+
+[preview]
+protocol = "sixel"
 
 [cache]
 thumb_size = 256
@@ -205,11 +209,15 @@ auto_prune = false
 	if cfg.Cache.ThumbSize != 256 || cfg.Cache.AutoPrune != false {
 		t.Errorf("Cache = %+v", cfg.Cache)
 	}
+	if cfg.Preview.Protocol != "sixel" {
+		t.Errorf("Preview.Protocol = %q, want sixel", cfg.Preview.Protocol)
+	}
 
 	// Env vars must override config.toml.
 	t.Setenv("WALLPAPER_DIR", "~/env-walls")
 	t.Setenv("KWALL_BACKEND", "awww")
 	t.Setenv("KWALL_COLORS", "1")
+	t.Setenv("KWALL_PREVIEW_PROTOCOL", "kitty")
 	t.Setenv("KWALL_THUMB_SIZE", "512")
 
 	cfg2, err := Load()
@@ -224,6 +232,9 @@ auto_prune = false
 	}
 	if !cfg2.Colors.Enabled {
 		t.Errorf("env override Colors.Enabled = false")
+	}
+	if cfg2.Preview.Protocol != "kitty" {
+		t.Errorf("env override Preview.Protocol = %q, want kitty", cfg2.Preview.Protocol)
 	}
 	if cfg2.Cache.ThumbSize != 512 {
 		t.Errorf("env override ThumbSize = %d", cfg2.Cache.ThumbSize)
@@ -355,6 +366,7 @@ func TestLoadIgnoresDeprecatedIntegrationKeys(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", "")
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("KWALL_RELOAD_KITTY", "")
+	t.Setenv("KWALL_PREVIEW_PROTOCOL", "")
 
 	tomlPath := filepath.Join(home, ".config", "kwall", "config.toml")
 	if err := os.MkdirAll(filepath.Dir(tomlPath), 0o755); err != nil {

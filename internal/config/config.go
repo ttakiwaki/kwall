@@ -42,6 +42,11 @@ type IntegrationsConfig struct {
 	Enabled []string
 }
 
+// PreviewConfig controls how terminal wallpaper previews are rendered.
+type PreviewConfig struct {
+	Protocol string // "auto" | "kitty" | "sixel" | "none"
+}
+
 // CacheConfig controls thumbnail generation and pruning.
 type CacheConfig struct {
 	ThumbSize int
@@ -63,6 +68,7 @@ type Config struct {
 
 	Colors       ColorsConfig
 	Integrations IntegrationsConfig
+	Preview      PreviewConfig
 	Cache        CacheConfig
 }
 
@@ -101,6 +107,9 @@ func Load() (*Config, error) {
 			KittyReload: true,
 		},
 		Integrations: IntegrationsConfig{},
+		Preview: PreviewConfig{
+			Protocol: "auto",
+		},
 		Cache: CacheConfig{
 			ThumbSize: 1000,
 			AutoPrune: true,
@@ -143,6 +152,9 @@ const defaultConfigTOML = `# kwall config — env vars override this file; [*.da
 
 # [integrations.linux]
 # enabled = ["waybar"]
+
+[preview]
+# protocol = "auto"         # auto | kitty | sixel | none (sixel uses chafa)
 
 [cache]
 # thumb_size = 1000
@@ -259,6 +271,12 @@ func (c *Config) loadTOML(path string) error {
 	}
 	c.Integrations.Enabled = integrations
 
+	if v, ok, err := data.getString("preview.protocol"); err != nil {
+		return err
+	} else if ok && v != "" {
+		c.Preview.Protocol = strings.ToLower(strings.TrimSpace(v))
+	}
+
 	if v, ok, err := data.getInt("cache.thumb_size"); err != nil {
 		return err
 	} else if ok && v > 0 {
@@ -371,6 +389,9 @@ func (c *Config) applyEnvOverrides() {
 	}
 	if b, ok := envBool("KWALL_RELOAD_KITTY"); ok {
 		c.Colors.KittyReload = b
+	}
+	if v := strings.TrimSpace(os.Getenv("KWALL_PREVIEW_PROTOCOL")); v != "" {
+		c.Preview.Protocol = strings.ToLower(v)
 	}
 	if v := strings.TrimSpace(os.Getenv("KWALL_THUMB_SIZE")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
